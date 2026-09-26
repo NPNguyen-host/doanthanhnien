@@ -1,0 +1,8 @@
+{
+  "name": "Hệ thống quản lý nề nếp học sinh",
+  "description": "Hệ thống Quản lý nề nếp và thi đua học sinh THPT Nguyễn Quang Diêu lưu trữ dữ liệu Google Sheets",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
