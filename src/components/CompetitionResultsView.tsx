@@ -116,6 +116,7 @@ export const CompetitionResultsView: React.FC<CompetitionResultsViewProps> = ({
           weeks={weeks}
           classes={classes}
           selfStudyScores={selfStudyScores}
+          selfStudyConfig={selfStudyConfig}
           schoolInfo={schoolInfo}
           user={user}
           token={token}

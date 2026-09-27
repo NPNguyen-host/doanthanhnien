@@ -38,9 +38,11 @@ import {
   Calculator,
   Flag,
   Trophy,
+  Upload,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import html2pdf from 'html2pdf.js';
+import { SelfStudyExcelImporterModal } from './SelfStudyExcelImporterModal';
 import {
   ClassItem,
   WeekInfo,
@@ -127,6 +129,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [isExportingPDF, setIsExportingPDF] = useState(false);
+  const [isExcelImporterOpen, setIsExcelImporterOpen] = useState(false);
 
   const printAreaRef = useRef<HTMLDivElement>(null);
 
@@ -1690,6 +1693,25 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
             <div className="flex flex-wrap items-center gap-2 print:hidden">
               <button
                 type="button"
+                onClick={() => {
+                  if (!token) {
+                    onOpenLoginModal();
+                    return;
+                  }
+                  if (!hasSelfStudyPermission) {
+                    showToast('error', 'Chỉ tài khoản Quản trị viên hoặc cán bộ có quyền Chấm điểm tự học mới có thể nhập điểm.');
+                    return;
+                  }
+                  setIsExcelImporterOpen(true);
+                }}
+                className="px-3 py-2 rounded-xl bg-[#00529C] hover:bg-[#003d75] text-white text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+                title="Nhập điểm thi đua tự học từ file Excel"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Nhập điểm từ Excel</span>
+              </button>
+              <button
+                type="button"
                 onClick={handleExportExcel}
                 disabled={!canViewSelfStudyWeekly}
                 className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
@@ -1741,18 +1763,32 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
           <div className="space-y-4">
             {/* Internal preview notification when week is not locked */}
             {!isSelfStudyLocked && (
-              <div className="bg-amber-50 border border-amber-200 text-amber-950 p-3.5 sm:p-4 rounded-2xl flex items-start sm:items-center gap-3 shadow-2xs mb-2">
-                <div className="w-8 h-8 rounded-xl bg-amber-200 text-amber-900 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 sm:mt-0">
-                  <Eye className="w-4 h-4" />
-                </div>
-                <div className="text-xs">
-                  <div className="font-black text-amber-950 flex items-center gap-1.5">
-                    <span>CHẾ ĐỘ XEM TRƯỚC NỘI BỘ (TUẦN {selectedWeek} CHƯA KHÓA ĐIỂM CHÍNH THỨC)</span>
+              <div className="bg-amber-50 border border-amber-200 text-amber-950 p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs mb-2">
+                <div className="flex items-start sm:items-center gap-3">
+                  <div className="w-8 h-8 rounded-xl bg-amber-200 text-amber-900 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 sm:mt-0">
+                    <Eye className="w-4 h-4" />
                   </div>
-                  <p className="text-amber-800 font-medium mt-0.5 leading-relaxed">
-                    Bảng kết quả này đang được hiển thị ở chế độ xem trước nội bộ dành cho Ban Quản trị và Cán bộ có quyền <strong>Chấm điểm tự học</strong> để theo dõi, đối chiếu và nhập điểm. Sau khi Quản trị viên thực hiện khóa điểm trong Quản trị tuần học, kết quả sẽ được công bố công khai cho tất cả mọi người.
-                  </p>
+                  <div className="text-xs">
+                    <div className="font-black text-amber-950 flex items-center gap-1.5">
+                      <span>CHẾ ĐỘ XEM TRƯỚC NỘI BỘ (TUẦN {selectedWeek} CHƯA KHÓA ĐIỂM CHÍNH THỨC)</span>
+                    </div>
+                    <p className="text-amber-800 font-medium mt-0.5 leading-relaxed">
+                      Bảng kết quả này đang được hiển thị ở chế độ xem trước nội bộ dành cho Ban Quản trị và Cán bộ có quyền <strong>Chấm điểm tự học</strong> để theo dõi, đối chiếu và nhập điểm. Sau khi Quản trị viên thực hiện khóa điểm trong Quản trị tuần học, kết quả sẽ được công bố công khai cho tất cả mọi người.
+                    </p>
+                  </div>
                 </div>
+
+                {hasSelfStudyPermission && (
+                  <button
+                    type="button"
+                    onClick={() => setIsExcelImporterOpen(true)}
+                    className="shrink-0 px-3.5 py-2 rounded-xl bg-[#00529C] hover:bg-[#00386E] text-white text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-all active:scale-95 self-start sm:self-auto"
+                    title="Nhập điểm thi đua tự học từ file Excel"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-blue-200" />
+                    <span>Nhập điểm Excel</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -3984,6 +4020,22 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
           </div>
         </div>
       )}
+
+      {/* Excel Importer Modal */}
+      <SelfStudyExcelImporterModal
+        isOpen={isExcelImporterOpen}
+        onClose={() => setIsExcelImporterOpen(false)}
+        selectedWeek={selectedWeek}
+        weeks={weeks}
+        classes={classes}
+        selfStudyScores={selfStudyScores}
+        selfStudyConfig={selfStudyConfig}
+        token={token}
+        user={user}
+        isAdmin={isAdmin}
+        onRefreshData={onRefreshData}
+        onOpenLoginModal={onOpenLoginModal}
+      />
     </div>
   );
 };
