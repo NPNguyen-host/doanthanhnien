@@ -13,6 +13,7 @@ interface ExcelInfractionImporterProps {
   isOpen: boolean;
   onClose: () => void;
   token: string | null;
+  isAdmin?: boolean;
   selectedWeek: number;
   classes: ClassItem[];
   categories: InfractionCategory[];
@@ -44,6 +45,7 @@ export const ExcelInfractionImporter: React.FC<ExcelInfractionImporterProps> = (
   isOpen,
   onClose,
   token,
+  isAdmin = true,
   selectedWeek,
   classes,
   categories,
@@ -297,6 +299,14 @@ export const ExcelInfractionImporter: React.FC<ExcelInfractionImporterProps> = (
   const handleImport = async () => {
     if (!token) return;
 
+    if (!isAdmin) {
+      setResultMsg({
+        type: 'error',
+        text: 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền nhập vi phạm từ file Excel.',
+      });
+      return;
+    }
+
     const rowsToImport = parsedRows.filter((r) => {
       if (r.status === 'error') return false;
       if (r.status === 'warning' && skipDuplicates && r.messages.some((m) => m.includes('Trùng lặp') || m.includes('tồn tại'))) {
@@ -386,6 +396,15 @@ export const ExcelInfractionImporter: React.FC<ExcelInfractionImporterProps> = (
         </div>
 
         <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
+          {!isAdmin && (
+            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0" />
+              <span>
+                Tính năng này chỉ dành riêng cho tài khoản <strong>Quản trị viên (Admin)</strong>. Bạn chỉ có thể xem hoặc tải file mẫu.
+              </span>
+            </div>
+          )}
+
           {/* Result Alert */}
           {resultMsg && (
             <div
@@ -575,7 +594,7 @@ export const ExcelInfractionImporter: React.FC<ExcelInfractionImporterProps> = (
 
           <button
             onClick={handleImport}
-            disabled={importing || parsedRows.length === 0 || (validCount === 0 && warningCount === 0)}
+            disabled={!isAdmin || importing || parsedRows.length === 0 || (validCount === 0 && warningCount === 0)}
             className="px-6 py-2.5 bg-[#00529C] hover:bg-[#003E78] text-white font-bold text-xs rounded-xl shadow-xs cursor-pointer transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
           >
             <ShieldCheck className="w-4 h-4" />

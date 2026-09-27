@@ -795,11 +795,26 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={saving}
-                  onClick={() => setIsExcelOpen(true)}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs py-2 px-3.5 rounded-xl shadow-xs transition-all cursor-pointer flex items-center gap-2 disabled:opacity-50"
+                  disabled={saving || !isAdmin}
+                  onClick={() => {
+                    if (!isAdmin) {
+                      setMsg({ type: 'error', text: 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền nhập vi phạm từ file Excel!' });
+                      return;
+                    }
+                    setIsExcelOpen(true);
+                  }}
+                  className={`font-bold text-xs py-2 px-3.5 rounded-xl shadow-xs transition-all flex items-center gap-2 ${
+                    !isAdmin
+                      ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer active:scale-95'
+                  }`}
+                  title={
+                    !isAdmin
+                      ? 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền nhập vi phạm từ file Excel'
+                      : 'Tải File Excel Lên'
+                  }
                 >
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-200" />
+                  <FileSpreadsheet className={`w-4 h-4 ${!isAdmin ? 'text-slate-400' : 'text-emerald-200'}`} />
                   <span>Tải File Excel Lên</span>
                 </button>
 
@@ -1384,7 +1399,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
             {savingEdit && (
               <div className="mb-4 p-3.5 bg-blue-50 border border-blue-200 text-blue-900 rounded-2xl flex items-center gap-3 font-bold text-xs shadow-xs animate-pulse">
                 <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
-                <span>Đang lưu thay đổi, vui lòng chờ...</span>
+                <span>Đang lưu, vui lòng chờ...</span>
               </div>
             )}
 
@@ -1537,7 +1552,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                     className="w-2/3 bg-[#00529C] hover:bg-[#003E78] text-white font-bold text-xs py-2.5 px-4 rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-75 min-h-[44px]"
                   >
                     {savingEdit ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                    <span>{savingEdit ? 'Đang lưu thay đổi, vui lòng chờ...' : 'Lưu Thay Đổi'}</span>
+                    <span>{savingEdit ? 'Đang lưu, vui lòng chờ...' : 'Lưu thay đổi'}</span>
                   </button>
                 </div>
               </div>
@@ -1551,6 +1566,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
         isOpen={isExcelOpen}
         onClose={() => setIsExcelOpen(false)}
         token={token}
+        isAdmin={isAdmin}
         selectedWeek={selectedWeek}
         classes={classes}
         categories={categories}

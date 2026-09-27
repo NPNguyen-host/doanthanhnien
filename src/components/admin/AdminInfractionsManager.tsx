@@ -630,6 +630,7 @@ export const AdminInfractionsManager: React.FC<AdminInfractionsManagerProps> = (
         isOpen={isExcelOpen}
         onClose={() => setIsExcelOpen(false)}
         token={token}
+        isAdmin={true}
         selectedWeek={selectedWeek}
         classes={classes}
         categories={categories}

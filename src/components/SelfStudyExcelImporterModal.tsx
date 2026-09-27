@@ -11,11 +11,11 @@ import {
   Loader2,
   Calendar,
   Lock,
-  ArrowRight,
-  Filter,
   Search,
   Check,
-  RefreshCw,
+  MessageSquare,
+  Users,
+  Layers,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -44,15 +44,30 @@ interface SelfStudyExcelImporterModalProps {
   onOpenLoginModal: () => void;
 }
 
+export interface ParsedSessionDetail {
+  chuyenCan: number | null;
+  hinhThuc: number | null;
+  noiDung: number | null;
+  neNep: number | null;
+  ketQua: number | null;
+  teacherComment: string;
+  totalScore: number | null;
+  isExempt: boolean;
+  hasInput: boolean;
+  hasCriteria: boolean;
+}
+
+export interface ParsedSelfStudySession {
+  gv1: ParsedSessionDetail;
+  gv2: ParsedSessionDetail;
+  finalScore: number | null;
+  isExempt: boolean;
+}
+
 export interface ParsedSelfStudyRow {
   rowIdx: number;
   rawClass: string;
   rawGrade: string;
-  rawSession1: string | number;
-  rawSession2: string | number;
-  rawSession3: string | number;
-  rawAvg: string | number;
-  rawNote: string;
 
   // Matched entities
   classItem?: ClassItem;
@@ -61,6 +76,10 @@ export interface ParsedSelfStudyRow {
   grade?: number;
 
   // Parsed sessions
+  session1: ParsedSelfStudySession;
+  session2: ParsedSelfStudySession;
+  session3: ParsedSelfStudySession;
+
   session1Score: number | null;
   session1Exempt: boolean;
   session2Score: number | null;
@@ -99,6 +118,26 @@ const cleanClassCode = (val: any): string => {
     .trim();
 };
 
+const createEmptySessionDetail = (): ParsedSessionDetail => ({
+  chuyenCan: null,
+  hinhThuc: null,
+  noiDung: null,
+  neNep: null,
+  ketQua: null,
+  teacherComment: '',
+  totalScore: null,
+  isExempt: false,
+  hasInput: false,
+  hasCriteria: false,
+});
+
+const createEmptySession = (): ParsedSelfStudySession => ({
+  gv1: createEmptySessionDetail(),
+  gv2: createEmptySessionDetail(),
+  finalScore: null,
+  isExempt: false,
+});
+
 export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalProps> = ({
   isOpen,
   onClose,
@@ -117,6 +156,12 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
   const [file, setFile] = useState<File | null>(null);
   const [isDragging, setIsDragging] = useState<boolean>(false);
   const [parsedRows, setParsedRows] = useState<ParsedSelfStudyRow[]>([]);
+  const [detectedSheetsInfo, setDetectedSheetsInfo] = useState<{ gv1Found: boolean; gv2Found: boolean; sheetNames: string[] }>({
+    gv1Found: false,
+    gv2Found: false,
+    sheetNames: [],
+  });
+  const [viewTeacherMode, setViewTeacherMode] = useState<'combined' | 'gv1' | 'gv2'>('combined');
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'valid' | 'error'>('all');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -131,15 +176,17 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
     }
   }, [isOpen, selectedWeek]);
 
-  if (!isOpen) return null;
-
   const currentWeekInfo = weeks.find((w) => w.weekNumber === targetWeek);
   const isWeekLocked = Boolean(currentWeekInfo?.isSelfStudyLocked);
-  const hasSelfStudyPermission = isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin') || user?.permissions?.includes('nhap_tuhoc');
+  const isUserAdmin = Boolean(
+    isAdmin ||
+    user?.role === 'admin' ||
+    user?.permissions?.includes('admin')
+  );
 
   // Check if current user is allowed to edit a specific class
   const canUserEditClass = (classItem?: ClassItem): boolean => {
-    if (isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin')) return true;
+    if (isUserAdmin) return true;
     if (!classItem) return false;
     const grade = classItem.grade;
     const group = selfStudyConfig?.groups?.find(
@@ -169,7 +216,7 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
       return { score: null, isExempt: true, isInvalid: false };
     }
 
-    // Try number parsing (handles comma like 95,5 or 95.5)
+    // Try number parsing (handles comma like 19,5 or 19.5 or 95,5)
     const normalizedNumStr = str.replace(',', '.');
     const num = parseFloat(normalizedNumStr);
     if (isNaN(num)) {
@@ -183,7 +230,326 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
     return { score: Math.round(num * 100) / 100, isExempt: false, isInvalid: false };
   };
 
-  // Process File
+  // Helper to parse a single worksheet (for GV1 or GV2)
+  const parseWorksheetData = (
+    worksheet: XLSX.WorkSheet
+  ): Map<string, {
+    rowIdx: number;
+    rawClass: string;
+    rawGrade: string;
+    s1: ParsedSessionDetail;
+    s2: ParsedSessionDetail;
+    s3: ParsedSessionDetail;
+    note: string;
+    errors: string[];
+  }> => {
+    const classMap = new Map<string, {
+      rowIdx: number;
+      rawClass: string;
+      rawGrade: string;
+      s1: ParsedSessionDetail;
+      s2: ParsedSessionDetail;
+      s3: ParsedSessionDetail;
+      note: string;
+      errors: string[];
+    }>();
+
+    const rawRows: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+    if (!rawRows || rawRows.length === 0) return classMap;
+
+    // Detect header row
+    let headerRowIdx = -1;
+    let colClass = -1;
+    let colGrade = -1;
+
+    for (let r = 0; r < Math.min(10, rawRows.length); r++) {
+      const row = rawRows[r];
+      if (!row || !Array.isArray(row)) continue;
+
+      for (let c = 0; c < row.length; c++) {
+        const cellText = normalizeStr(row[c]);
+        if (!cellText) continue;
+
+        if (
+          colClass === -1 &&
+          (cellText === 'chi doan' ||
+            cellText === 'chi đoàn' ||
+            cellText === 'lop' ||
+            cellText === 'lớp' ||
+            cellText === 'ten lop' ||
+            cellText === 'tên lớp' ||
+            cellText.includes('chi doan') ||
+            cellText.includes('ten lop'))
+        ) {
+          colClass = c;
+        } else if (colGrade === -1 && (cellText === 'khoi' || cellText === 'khối' || cellText === 'grade')) {
+          colGrade = c;
+        }
+      }
+
+      if (colClass !== -1) {
+        headerRowIdx = r;
+        break;
+      }
+    }
+
+    if (headerRowIdx === -1) {
+      headerRowIdx = 0;
+      colGrade = 1;
+      colClass = 2;
+    }
+
+    const row0 = rawRows[headerRowIdx] || [];
+    const row1 = rawRows[headerRowIdx + 1] || [];
+
+    const hasSubHeaders = row1.some((cell) => {
+      const norm = normalizeStr(cell);
+      return (
+        norm.includes('chuyen can') ||
+        norm.includes('hinh thuc') ||
+        norm.includes('noi dung') ||
+        norm.includes('ne nep') ||
+        norm.includes('ket qua') ||
+        norm.includes('nhan xet')
+      );
+    });
+
+    let dataStartRow = headerRowIdx + 1;
+    let isMultiCriteria = false;
+
+    let s1_cc = -1, s1_ht = -1, s1_nd = -1, s1_nn = -1, s1_kq = -1, s1_nx = -1, s1_total = -1;
+    let s2_cc = -1, s2_ht = -1, s2_nd = -1, s2_nn = -1, s2_kq = -1, s2_nx = -1, s2_total = -1;
+    let s3_cc = -1, s3_ht = -1, s3_nd = -1, s3_nn = -1, s3_kq = -1, s3_nx = -1, s3_total = -1;
+    let colNote = -1;
+
+    if (hasSubHeaders) {
+      isMultiCriteria = true;
+      dataStartRow = headerRowIdx + 2;
+
+      let b1Start = 3;
+      let b2Start = 9;
+      let b3Start = 15;
+
+      row0.forEach((cell, cIdx) => {
+        const norm = normalizeStr(cell);
+        if (norm.includes('buoi 1') || norm === 'b1') b1Start = cIdx;
+        if (norm.includes('buoi 2') || norm === 'b2') b2Start = cIdx;
+        if (norm.includes('buoi 3') || norm === 'b3') b3Start = cIdx;
+      });
+
+      s1_cc = b1Start;
+      s1_ht = b1Start + 1;
+      s1_nd = b1Start + 2;
+      s1_nn = b1Start + 3;
+      s1_kq = b1Start + 4;
+      s1_nx = b1Start + 5;
+
+      s2_cc = b2Start;
+      s2_ht = b2Start + 1;
+      s2_nd = b2Start + 2;
+      s2_nn = b2Start + 3;
+      s2_kq = b2Start + 4;
+      s2_nx = b2Start + 5;
+
+      s3_cc = b3Start;
+      s3_ht = b3Start + 1;
+      s3_nd = b3Start + 2;
+      s3_nn = b3Start + 3;
+      s3_kq = b3Start + 4;
+      s3_nx = b3Start + 5;
+    } else {
+      dataStartRow = headerRowIdx + 1;
+      row0.forEach((cell, cIdx) => {
+        const norm = normalizeStr(cell);
+        if (norm.includes('buoi 1') || norm === 'b1') s1_total = cIdx;
+        else if (norm.includes('buoi 2') || norm === 'b2') s2_total = cIdx;
+        else if (norm.includes('buoi 3') || norm === 'b3') s3_total = cIdx;
+        else if (norm.includes('ghi chu') || norm.includes('nhan xet')) colNote = cIdx;
+      });
+
+      if (s1_total === -1) s1_total = 3;
+      if (s2_total === -1) s2_total = 4;
+      if (s3_total === -1) s3_total = 5;
+    }
+
+    const parseSingleSession = (
+      row: any[],
+      cfg: { cc?: number; ht?: number; nd?: number; nn?: number; kq?: number; nx?: number; total?: number }
+    ): { detail: ParsedSessionDetail; error?: string } => {
+      const detail = createEmptySessionDetail();
+
+      if (isMultiCriteria) {
+        const rawCC = cfg.cc !== undefined && cfg.cc !== -1 ? row[cfg.cc] : '';
+        const rawHT = cfg.ht !== undefined && cfg.ht !== -1 ? row[cfg.ht] : '';
+        const rawND = cfg.nd !== undefined && cfg.nd !== -1 ? row[cfg.nd] : '';
+        const rawNN = cfg.nn !== undefined && cfg.nn !== -1 ? row[cfg.nn] : '';
+        const rawKQ = cfg.kq !== undefined && cfg.kq !== -1 ? row[cfg.kq] : '';
+        const rawNX = cfg.nx !== undefined && cfg.nx !== -1 ? String(row[cfg.nx] ?? '').trim() : '';
+
+        const pCC = parseCellScore(rawCC);
+        const pHT = parseCellScore(rawHT);
+        const pND = parseCellScore(rawND);
+        const pNN = parseCellScore(rawNN);
+        const pKQ = parseCellScore(rawKQ);
+
+        const isAnyExempt = pCC.isExempt || pHT.isExempt || pND.isExempt || pNN.isExempt || pKQ.isExempt;
+        const isAnyInvalid = pCC.isInvalid || pHT.isInvalid || pND.isInvalid || pNN.isInvalid || pKQ.isInvalid;
+
+        if (isAnyInvalid) {
+          return { detail, error: 'Có điểm tiêu chí không hợp lệ (chấp nhận 0-20 hoặc K/P/Miễn)' };
+        }
+
+        if (isAnyExempt) {
+          detail.isExempt = true;
+          detail.hasInput = true;
+          detail.teacherComment = rawNX;
+          return { detail };
+        }
+
+        const scoresList = [pCC.score, pHT.score, pND.score, pNN.score, pKQ.score];
+        const validCriteria = scoresList.filter((s) => s !== null) as number[];
+
+        if (validCriteria.length === 0) {
+          if (rawNX) {
+            detail.teacherComment = rawNX;
+            detail.hasInput = true;
+          }
+          return { detail };
+        }
+
+        // Single total score entered in criteria box (e.g. 95)
+        if (validCriteria.length === 1 && validCriteria[0] > 20) {
+          const singleVal = Math.min(100, Math.max(0, validCriteria[0]));
+          const split = Math.round((singleVal / 5) * 100) / 100;
+          detail.totalScore = singleVal;
+          detail.chuyenCan = split;
+          detail.hinhThuc = split;
+          detail.noiDung = split;
+          detail.neNep = split;
+          detail.ketQua = split;
+          detail.teacherComment = rawNX;
+          detail.hasInput = true;
+          detail.hasCriteria = false;
+          return { detail };
+        }
+
+        const clampedCC = pCC.score !== null ? Math.min(20, Math.max(0, pCC.score)) : 20;
+        const clampedHT = pHT.score !== null ? Math.min(20, Math.max(0, pHT.score)) : 20;
+        const clampedND = pND.score !== null ? Math.min(20, Math.max(0, pND.score)) : 20;
+        const clampedNN = pNN.score !== null ? Math.min(20, Math.max(0, pNN.score)) : 20;
+        const clampedKQ = pKQ.score !== null ? Math.min(20, Math.max(0, pKQ.score)) : 20;
+
+        const sum = Math.round((clampedCC + clampedHT + clampedND + clampedNN + clampedKQ) * 100) / 100;
+
+        detail.chuyenCan = clampedCC;
+        detail.hinhThuc = clampedHT;
+        detail.noiDung = clampedND;
+        detail.neNep = clampedNN;
+        detail.ketQua = clampedKQ;
+        detail.totalScore = Math.min(100, Math.max(0, sum));
+        detail.teacherComment = rawNX;
+        detail.hasInput = true;
+        detail.hasCriteria = true;
+        return { detail };
+      } else {
+        const rawVal = cfg.total !== undefined && cfg.total !== -1 ? row[cfg.total] : '';
+        const p = parseCellScore(rawVal);
+        if (p.isInvalid) {
+          return { detail, error: `Điểm buổi không hợp lệ: "${rawVal}"` };
+        }
+        if (p.isExempt) {
+          detail.isExempt = true;
+          detail.hasInput = true;
+          return { detail };
+        }
+        if (p.score !== null) {
+          const val = Math.min(100, Math.max(0, p.score));
+          const split = Math.round((val / 5) * 100) / 100;
+          detail.totalScore = val;
+          detail.chuyenCan = split;
+          detail.hinhThuc = split;
+          detail.noiDung = split;
+          detail.neNep = split;
+          detail.ketQua = split;
+          detail.hasInput = true;
+          detail.hasCriteria = false;
+          return { detail };
+        }
+        return { detail };
+      }
+    };
+
+    for (let r = dataStartRow; r < rawRows.length; r++) {
+      const row = rawRows[r];
+      if (!row || row.length === 0) continue;
+
+      const rawClass = String(row[colClass] ?? '').trim();
+      if (!rawClass) continue;
+
+      const normClass = normalizeStr(rawClass);
+      if (
+        normClass === 'chi doan' ||
+        normClass === 'chi đoàn' ||
+        normClass === 'chuyen can' ||
+        normClass.includes('chuyen can')
+      ) {
+        continue;
+      }
+
+      const rawGrade = colGrade !== -1 ? String(row[colGrade] ?? '').trim() : '';
+      const rawNote = colNote !== -1 ? String(row[colNote] ?? '').trim() : '';
+      const errors: string[] = [];
+
+      const s1Res = parseSingleSession(row, {
+        cc: s1_cc,
+        ht: s1_ht,
+        nd: s1_nd,
+        nn: s1_nn,
+        kq: s1_kq,
+        nx: s1_nx,
+        total: s1_total,
+      });
+      if (s1Res.error) errors.push(`B1: ${s1Res.error}`);
+
+      const s2Res = parseSingleSession(row, {
+        cc: s2_cc,
+        ht: s2_ht,
+        nd: s2_nd,
+        nn: s2_nn,
+        kq: s2_kq,
+        nx: s2_nx,
+        total: s2_total,
+      });
+      if (s2Res.error) errors.push(`B2: ${s2Res.error}`);
+
+      const s3Res = parseSingleSession(row, {
+        cc: s3_cc,
+        ht: s3_ht,
+        nd: s3_nd,
+        nn: s3_nn,
+        kq: s3_kq,
+        nx: s3_nx,
+        total: s3_total,
+      });
+      if (s3Res.error) errors.push(`B3: ${s3Res.error}`);
+
+      const key = cleanClassCode(rawClass);
+      classMap.set(key, {
+        rowIdx: r + 1,
+        rawClass,
+        rawGrade,
+        s1: s1Res.detail,
+        s2: s2Res.detail,
+        s3: s3Res.detail,
+        note: rawNote,
+        errors,
+      });
+    }
+
+    return classMap;
+  };
+
+  // Process File (Handles Sheet "GV1" and Sheet "GV2")
   const handleProcessFile = (uploadedFile: File) => {
     setFile(uploadedFile);
     setStatusMessage(null);
@@ -200,228 +566,186 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
           return;
         }
 
-        // Auto select best sheet
-        let sheetName = workbook.SheetNames[0];
+        // Identify Sheet GV1 and Sheet GV2
+        let sheetNameGV1: string | null = null;
+        let sheetNameGV2: string | null = null;
+
         for (const name of workbook.SheetNames) {
           const norm = normalizeStr(name);
-          if (norm.includes('tu hoc') || norm.includes('tự học') || norm.includes('ket qua') || norm.includes('diem')) {
-            sheetName = name;
-            break;
+          if (
+            norm === 'gv1' ||
+            norm === 'gv 1' ||
+            norm.includes('gv1') ||
+            norm.includes('gv 1') ||
+            norm.includes('giao vien 1')
+          ) {
+            sheetNameGV1 = name;
+          } else if (
+            norm === 'gv2' ||
+            norm === 'gv 2' ||
+            norm.includes('gv2') ||
+            norm.includes('gv 2') ||
+            norm.includes('giao vien 2')
+          ) {
+            sheetNameGV2 = name;
           }
         }
 
-        const worksheet = workbook.Sheets[sheetName];
-        const rawRows: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+        // If neither strictly matches "gv1", look for first sheet as GV1
+        if (!sheetNameGV1 && workbook.SheetNames.length > 0) {
+          sheetNameGV1 = workbook.SheetNames[0];
+        }
 
-        if (rawRows.length === 0) {
-          setStatusMessage({ type: 'error', text: 'File Excel không có dữ liệu để xử lý.' });
+        // If second sheet exists and not set to GV2, check if it is GV2
+        if (!sheetNameGV2 && workbook.SheetNames.length > 1) {
+          const secondSheet = workbook.SheetNames[1];
+          const norm2 = normalizeStr(secondSheet);
+          if (norm2 !== 'huong dan su dung' && !norm2.includes('huong dan')) {
+            sheetNameGV2 = secondSheet;
+          }
+        }
+
+        setDetectedSheetsInfo({
+          gv1Found: Boolean(sheetNameGV1),
+          gv2Found: Boolean(sheetNameGV2),
+          sheetNames: workbook.SheetNames,
+        });
+
+        // Parse Sheet GV1
+        const mapGV1 = sheetNameGV1
+          ? parseWorksheetData(workbook.Sheets[sheetNameGV1])
+          : new Map();
+
+        // Parse Sheet GV2
+        const mapGV2 = sheetNameGV2
+          ? parseWorksheetData(workbook.Sheets[sheetNameGV2])
+          : new Map();
+
+        if (mapGV1.size === 0 && mapGV2.size === 0) {
+          setStatusMessage({ type: 'error', text: 'Không đọc được dữ liệu chi đoàn nào từ file Excel.' });
           setParsedRows([]);
           return;
         }
 
-        // Find header row (check first 10 rows)
-        let headerRowIdx = -1;
-        let colClass = -1;
-        let colGrade = -1;
-        let colS1 = -1;
-        let colS2 = -1;
-        let colS3 = -1;
-        let colAvg = -1;
-        let colNote = -1;
-
-        for (let r = 0; r < Math.min(12, rawRows.length); r++) {
-          const row = rawRows[r];
-          if (!row || !Array.isArray(row)) continue;
-
-          for (let c = 0; c < row.length; c++) {
-            const cellText = normalizeStr(row[c]);
-            if (!cellText) continue;
-
-            if (colClass === -1 && (
-              cellText === 'chi doan' ||
-              cellText === 'chi đoàn' ||
-              cellText === 'lop' ||
-              cellText === 'lớp' ||
-              cellText === 'ten lop' ||
-              cellText === 'tên lớp' ||
-              cellText.includes('chi doan') ||
-              cellText.includes('ten lop')
-            )) {
-              colClass = c;
-            } else if (colGrade === -1 && (cellText === 'khoi' || cellText === 'khối' || cellText === 'grade')) {
-              colGrade = c;
-            } else if (colS1 === -1 && (
-              cellText.includes('buoi 1') ||
-              cellText.includes('buổi 1') ||
-              cellText === 'b1' ||
-              cellText.includes('tiet 1')
-            )) {
-              colS1 = c;
-            } else if (colS2 === -1 && (
-              cellText.includes('buoi 2') ||
-              cellText.includes('buổi 2') ||
-              cellText === 'b2' ||
-              cellText.includes('tiet 2')
-            )) {
-              colS2 = c;
-            } else if (colS3 === -1 && (
-              cellText.includes('buoi 3') ||
-              cellText.includes('buổi 3') ||
-              cellText === 'b3' ||
-              cellText.includes('tiet 3')
-            )) {
-              colS3 = c;
-            } else if (colAvg === -1 && (
-              cellText.includes('trung binh') ||
-              cellText.includes('trung bình') ||
-              cellText.includes('diem tb') ||
-              cellText.includes('điểm tb') ||
-              cellText.includes('tb tuan') ||
-              cellText.includes('tb tuần')
-            )) {
-              colAvg = c;
-            } else if (colNote === -1 && (
-              cellText.includes('ghi chu') ||
-              cellText.includes('ghi chú') ||
-              cellText.includes('nhan xet') ||
-              cellText.includes('nhận xét')
-            )) {
-              colNote = c;
-            }
-          }
-
-          if (colClass !== -1) {
-            headerRowIdx = r;
-            break;
-          }
-        }
-
-        // Fallback default column indexes if header not strictly detected by name
-        // (matches standard exported layout: Col 0: STT/Khối, Col 1: Chi đoàn, Col 2: Buổi 1, Col 3: Buổi 2, Col 4: Buổi 3, Col 5: TB Tuần, Col 7: Ghi chú)
-        if (headerRowIdx === -1) {
-          headerRowIdx = 0;
-          colGrade = 0;
-          colClass = 1;
-          colS1 = 2;
-          colS2 = 3;
-          colS3 = 4;
-          colAvg = 5;
-          colNote = 7;
-        }
+        // Sorted classes list
+        const sortedClasses = [...classes].sort((a, b) => {
+          if (a.grade !== b.grade) return a.grade - b.grade;
+          return a.name.localeCompare(b.name, undefined, { numeric: true });
+        });
 
         const parsed: ParsedSelfStudyRow[] = [];
 
-        for (let r = headerRowIdx + 1; r < rawRows.length; r++) {
-          const row = rawRows[r];
-          if (!row || row.length === 0) continue;
+        sortedClasses.forEach((cls, idx) => {
+          const key = cleanClassCode(cls.name);
 
-          const rawClass = String(row[colClass] ?? '').trim();
-          if (!rawClass) continue; // Skip completely empty rows
+          // Find row in GV1 & GV2
+          const gv1Entry = mapGV1.get(key) || mapGV1.get(cleanClassCode(cls.id));
+          const gv2Entry = mapGV2.get(key) || mapGV2.get(cleanClassCode(cls.id));
 
-          const rawGrade = colGrade !== -1 ? String(row[colGrade] ?? '').trim() : '';
-          const rawS1 = colS1 !== -1 ? row[colS1] : '';
-          const rawS2 = colS2 !== -1 ? row[colS2] : '';
-          const rawS3 = colS3 !== -1 ? row[colS3] : '';
-          const rawAvgVal = colAvg !== -1 ? row[colAvg] : '';
-          const rawNote = colNote !== -1 ? String(row[colNote] ?? '').trim() : '';
+          const s1_gv1 = gv1Entry?.s1 || createEmptySessionDetail();
+          const s2_gv1 = gv1Entry?.s2 || createEmptySessionDetail();
+          const s3_gv1 = gv1Entry?.s3 || createEmptySessionDetail();
 
-          // Match class
-          const cleaned = cleanClassCode(rawClass);
-          const matchedClass = classes.find((c) => {
-            if (cleanClassCode(c.name) === cleaned) return true;
-            if (c.id.toUpperCase() === cleaned) return true;
-            if (normalizeStr(c.name) === normalizeStr(rawClass)) return true;
-            return false;
-          });
+          const s1_gv2 = gv2Entry?.s2 ? gv2Entry.s1 : createEmptySessionDetail();
+          const s2_gv2 = gv2Entry?.s2 ? gv2Entry.s2 : createEmptySessionDetail();
+          const s3_gv2 = gv2Entry?.s3 ? gv2Entry.s3 : createEmptySessionDetail();
 
           const messages: string[] = [];
           let status: 'valid' | 'warning' | 'error' = 'valid';
 
-          if (!matchedClass) {
+          if (!canUserEditClass(cls)) {
             status = 'error';
-            messages.push(`Không tìm thấy chi đoàn "${rawClass}" trong danh sách lớp của nhà trường.`);
-          } else if (!canUserEditClass(matchedClass)) {
-            status = 'error';
-            messages.push(`Tài khoản của bạn không được phân công chấm điểm cho Khối ${matchedClass.grade}.`);
+            messages.push(`Tài khoản không được phân công chấm điểm Khối ${cls.grade}.`);
           }
 
-          // Parse Session 1
-          const s1Parsed = parseCellScore(rawS1);
-          if (s1Parsed.isInvalid) {
-            status = 'error';
-            messages.push(`Điểm Buổi 1 không hợp lệ: "${rawS1}" (chỉ chấp nhận từ 0 đến 100 hoặc K/P/Miễn).`);
-          }
+          if (gv1Entry?.errors?.length) messages.push(...gv1Entry.errors.map((e) => `[GV1] ${e}`));
+          if (gv2Entry?.errors?.length) messages.push(...gv2Entry.errors.map((e) => `[GV2] ${e}`));
 
-          // Parse Session 2
-          const s2Parsed = parseCellScore(rawS2);
-          if (s2Parsed.isInvalid) {
-            status = 'error';
-            messages.push(`Điểm Buổi 2 không hợp lệ: "${rawS2}" (chỉ chấp nhận từ 0 đến 100 hoặc K/P/Miễn).`);
-          }
+          // Merge function for each session
+          const mergeSession = (d1: ParsedSessionDetail, d2: ParsedSessionDetail): ParsedSelfStudySession => {
+            const isExempt = d1.isExempt || d2.isExempt;
+            let finalScore: number | null = null;
 
-          // Parse Session 3
-          const s3Parsed = parseCellScore(rawS3);
-          if (s3Parsed.isInvalid) {
-            status = 'error';
-            messages.push(`Điểm Buổi 3 không hợp lệ: "${rawS3}" (chỉ chấp nhận từ 0 đến 100 hoặc K/P/Miễn).`);
-          }
+            if (!isExempt) {
+              if (d1.totalScore !== null && d2.totalScore !== null) {
+                // Average of GV1 & GV2
+                finalScore = Math.round(((d1.totalScore + d2.totalScore) / 2) * 100) / 100;
+              } else if (d1.totalScore !== null) {
+                finalScore = d1.totalScore;
+              } else if (d2.totalScore !== null) {
+                finalScore = d2.totalScore;
+              }
+            }
 
-          // Parse provided average if any
-          const avgParsed = parseCellScore(rawAvgVal);
-          if (avgParsed.isInvalid && rawAvgVal !== '' && rawAvgVal !== undefined) {
-            messages.push(`Điểm TB trong file không hợp lệ: "${rawAvgVal}".`);
-          }
+            return {
+              gv1: d1,
+              gv2: d2,
+              finalScore,
+              isExempt,
+            };
+          };
 
-          // Compute average
-          const validScores: number[] = [];
-          if (s1Parsed.score !== null) validScores.push(s1Parsed.score);
-          if (s2Parsed.score !== null) validScores.push(s2Parsed.score);
-          if (s3Parsed.score !== null) validScores.push(s3Parsed.score);
+          const session1 = mergeSession(s1_gv1, s1_gv2);
+          const session2 = mergeSession(s2_gv1, s2_gv2);
+          const session3 = mergeSession(s3_gv1, s3_gv2);
+
+          // Compute Weekly Average
+          const activeScores: number[] = [];
+          if (session1.finalScore !== null && !session1.isExempt) activeScores.push(session1.finalScore);
+          if (session2.finalScore !== null && !session2.isExempt) activeScores.push(session2.finalScore);
+          if (session3.finalScore !== null && !session3.isExempt) activeScores.push(session3.finalScore);
 
           let calculatedAvg = 100;
-          if (validScores.length > 0) {
-            const sum = validScores.reduce((a, b) => a + b, 0);
-            calculatedAvg = Math.round((sum / validScores.length) * 100) / 100;
-          } else if (avgParsed.score !== null) {
-            calculatedAvg = avgParsed.score;
+          if (activeScores.length > 0) {
+            const sum = activeScores.reduce((a, b) => a + b, 0);
+            calculatedAvg = Math.round((sum / activeScores.length) * 100) / 100;
           }
 
-          const finalAvg = avgParsed.score !== null && validScores.length === 0 ? avgParsed.score : calculatedAvg;
+          const hasAnyScore =
+            s1_gv1.hasInput || s2_gv1.hasInput || s3_gv1.hasInput ||
+            s1_gv2.hasInput || s2_gv2.hasInput || s3_gv2.hasInput;
 
-          if (validScores.length === 0 && !s1Parsed.isExempt && !s2Parsed.isExempt && !s3Parsed.isExempt && avgParsed.score === null) {
+          if (!hasAnyScore) {
             if (status !== 'error') {
               status = 'warning';
-              messages.push('Chưa nhập điểm buổi nào (sẽ áp dụng điểm mặc định hoặc giữ nguyên điểm cũ).');
+              messages.push('Chưa có điểm từ cả 2 GV (sẽ giữ điểm cũ hoặc dùng mặc định 100đ).');
+            }
+          } else if (sheetNameGV1 && sheetNameGV2) {
+            const gv1Has = s1_gv1.hasInput || s2_gv1.hasInput || s3_gv1.hasInput;
+            const gv2Has = s1_gv2.hasInput || s2_gv2.hasInput || s3_gv2.hasInput;
+            if (gv1Has && !gv2Has) {
+              messages.push('Mới có điểm từ GV1, GV2 chưa chấm (áp dụng điểm GV1).');
+            } else if (!gv1Has && gv2Has) {
+              messages.push('Mới có điểm từ GV2, GV1 chưa chấm (áp dụng điểm GV2).');
             }
           }
 
+          const combinedNote = [gv1Entry?.note, gv2Entry?.note].filter(Boolean).join(' | ');
+
           parsed.push({
-            rowIdx: r + 1,
-            rawClass,
-            rawGrade,
-            rawSession1: rawS1,
-            rawSession2: rawS2,
-            rawSession3: rawS3,
-            rawAvg: rawAvgVal,
-            rawNote,
-            classItem: matchedClass,
-            className: matchedClass ? matchedClass.name : rawClass,
-            classId: matchedClass ? matchedClass.id : cleaned,
-            grade: matchedClass?.grade,
-            session1Score: s1Parsed.score,
-            session1Exempt: s1Parsed.isExempt,
-            session2Score: s2Parsed.score,
-            session2Exempt: s2Parsed.isExempt,
-            session3Score: s3Parsed.score,
-            session3Exempt: s3Parsed.isExempt,
+            rowIdx: idx + 1,
+            rawClass: cls.name,
+            rawGrade: `Khối ${cls.grade}`,
+            classItem: cls,
+            className: cls.name,
+            classId: cls.id,
+            grade: cls.grade,
+            session1,
+            session2,
+            session3,
+            session1Score: session1.finalScore,
+            session1Exempt: session1.isExempt,
+            session2Score: session2.finalScore,
+            session2Exempt: session2.isExempt,
+            session3Score: session3.finalScore,
+            session3Exempt: session3.isExempt,
             calculatedAvg,
-            providedAvg: avgParsed.score !== null ? avgParsed.score : undefined,
-            finalAvg,
-            note: rawNote,
+            finalAvg: calculatedAvg,
+            note: combinedNote,
             status,
             messages,
           });
-        }
+        });
 
         setParsedRows(parsed);
       } catch (err: any) {
@@ -433,57 +757,95 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
     reader.readAsArrayBuffer(uploadedFile);
   };
 
-  // Download Excel Template
+  // Download Excel Template with 2 Sheets: "GV1" and "GV2"
   const handleDownloadTemplate = () => {
     const wb = XLSX.utils.book_new();
 
-    // Sort classes: 10, 11, 12 then alphabet
-    const sortedClasses = [...classes].sort((a, b) => a.grade - b.grade || a.name.localeCompare(b.name));
+    const sortedClasses = [...classes].sort((a, b) => {
+      if (a.grade !== b.grade) return a.grade - b.grade;
+      return a.name.localeCompare(b.name, undefined, { numeric: true });
+    });
 
-    const templateRows = sortedClasses.map((cls, idx) => ({
-      'STT': idx + 1,
-      'KHỐI': `Khối ${cls.grade}`,
-      'CHI ĐOÀN': cls.name,
-      'BUỔI 1 (TB)': 100,
-      'BUỔI 2 (TB)': 100,
-      'BUỔI 3 (TB)': 100,
-      'TRUNG BÌNH TUẦN': 100,
-      'GHI CHÚ': '',
-    }));
+    const createSheetForTeacher = (teacherNum: 1 | 2) => {
+      const headerRow1 = [
+        'STT',
+        'KHỐI',
+        'CHI ĐOÀN',
+        'BUỔI 1', '', '', '', '', '',
+        'BUỔI 2', '', '', '', '', '',
+        'BUỔI 3', '', '', '', '', '',
+      ];
 
-    const ws = XLSX.utils.json_to_sheet(templateRows);
+      const headerRow2 = [
+        '',
+        '',
+        '',
+        '1. Chuyên cần', '2. Hình thức', '3. Nội dung', '4. Nề nếp', '5. Kết quả', `6. Nhận xét của GV ${teacherNum}:`,
+        '1. Chuyên cần', '2. Hình thức', '3. Nội dung', '4. Nề nếp', '5. Kết quả', `6. Nhận xét của GV ${teacherNum}:`,
+        '1. Chuyên cần', '2. Hình thức', '3. Nội dung', '4. Nề nếp', '5. Kết quả', `6. Nhận xét của GV ${teacherNum}:`,
+      ];
 
-    // Auto set column widths
-    ws['!cols'] = [
-      { wch: 6 },
-      { wch: 12 },
-      { wch: 14 },
-      { wch: 14 },
-      { wch: 14 },
-      { wch: 14 },
-      { wch: 16 },
-      { wch: 25 },
-    ];
+      const dataRows = sortedClasses.map((cls, idx) => {
+        return [
+          idx + 1,
+          `Khối ${cls.grade}`,
+          cls.name,
+          '', '', '', '', '', '', // Buổi 1
+          '', '', '', '', '', '', // Buổi 2
+          '', '', '', '', '', '', // Buổi 3
+        ];
+      });
 
-    XLSX.utils.book_append_sheet(wb, ws, `Mau_Nhap_Diem_Tuan_${targetWeek}`);
+      const ws = XLSX.utils.aoa_to_sheet([headerRow1, headerRow2, ...dataRows]);
 
-    // Add Instructions sheet
+      ws['!merges'] = [
+        { s: { r: 0, c: 0 }, e: { r: 1, c: 0 } }, // STT
+        { s: { r: 0, c: 1 }, e: { r: 1, c: 1 } }, // KHỐI
+        { s: { r: 0, c: 2 }, e: { r: 1, c: 2 } }, // CHI ĐOÀN
+        { s: { r: 0, c: 3 }, e: { r: 0, c: 8 } }, // BUỔI 1
+        { s: { r: 0, c: 9 }, e: { r: 0, c: 14 } }, // BUỔI 2
+        { s: { r: 0, c: 15 }, e: { r: 0, c: 20 } }, // BUỔI 3
+      ];
+
+      ws['!cols'] = [
+        { wch: 6 },  // STT
+        { wch: 10 }, // KHỐI
+        { wch: 12 }, // CHI ĐOÀN
+        { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 25 }, // Buổi 1
+        { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 25 }, // Buổi 2
+        { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 25 }, // Buổi 3
+      ];
+
+      return ws;
+    };
+
+    // 1. Sheet GV1
+    const wsGV1 = createSheetForTeacher(1);
+    XLSX.utils.book_append_sheet(wb, wsGV1, 'GV1');
+
+    // 2. Sheet GV2
+    const wsGV2 = createSheetForTeacher(2);
+    XLSX.utils.book_append_sheet(wb, wsGV2, 'GV2');
+
+    // 3. Instructions Sheet
     const guideRows = [
-      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': 'HƯỚNG DẪN CHI TIẾT' },
-      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '1. Thang điểm: Từ 0 đến 100 điểm cho mỗi buổi học.' },
-      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '2. Điểm Buổi 1, Buổi 2, Buổi 3: Điền điểm trung bình buổi do giáo viên trực chấm.' },
-      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '3. Buổi không tổ chức hoặc được miễn chấm: Điền ký tự "K", "P", "Miễn" hoặc để trống.' },
-      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '4. Cột TRUNG BÌNH TUẦN: Có thể để trống, hệ thống sẽ tự động tính trung bình các buổi có điểm.' },
-      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '5. Cột CHI ĐOÀN: Phải ghi đúng tên lớp theo danh mục (vd: 10A1, 11B2, 12C3...).' },
+      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': 'HƯỚNG DẪN SỬ DỤNG FILE 2 SHEET (GV1 & GV2)' },
+      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '1. Sheet "GV1": Dành cho Giáo viên chấm 1 nhập điểm 5 tiêu chí và nhận xét.' },
+      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '2. Sheet "GV2": Dành cho Giáo viên chấm 2 nhập điểm 5 tiêu chí và nhận xét.' },
+      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '3. Điểm buổi thi đua tự học = (Điểm GV1 + Điểm GV2) / 2 (Hệ thống tự động cộng trung bình).' },
+      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '4. Nếu chỉ có 1 giáo viên chấm (hoặc file chỉ có 1 sheet), hệ thống sẽ lấy điểm của giáo viên đó.' },
+      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '5. Thang điểm: 5 tiêu chí (Chuyên cần, Hình thức, Nội dung, Nề nếp, Kết quả) tối đa 20đ/tiêu chí (tổng 100đ/buổi).' },
+      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '6. Buổi không tổ chức hoặc được miễn chấm: Điền ký tự "K", "P", "Miễn" hoặc để trống.' },
+      { 'QUY ĐỊNH NHẬP ĐIỂM THI ĐUA TỰ HỌC': '7. Cột CHI ĐOÀN: Giữ nguyên tên lớp theo danh sách trường (vd: 10A1, 11A2, 12A3...).' },
     ];
     const wsGuide = XLSX.utils.json_to_sheet(guideRows);
-    wsGuide['!cols'] = [{ wch: 65 }];
+    wsGuide['!cols'] = [{ wch: 80 }];
     XLSX.utils.book_append_sheet(wb, wsGuide, 'Huong_Dan_Su_Dung');
 
-    XLSX.writeFile(wb, `Mau_Nhap_Diem_Thi_Dua_Tu_Hoc_Tuan_${targetWeek}.xlsx`);
+    XLSX.writeFile(wb, `Mau_Nhap_Diem_Tu_Hoc_2_GV_Tuan_${targetWeek}.xlsx`);
   };
 
-  // Helper to construct session scores
+  // Helper to construct session scores with detailed criteria from GV1 & GV2
   const buildSessionsForClass = (
     row: ParsedSelfStudyRow,
     existing?: SelfStudyScore
@@ -508,59 +870,97 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
           : `GV phụ trách Khối ${grade} (Buổi ${sessionNum})`);
 
       const exSession = existingSessions[idx];
+      const parsedSess = idx === 0 ? row.session1 : idx === 1 ? row.session2 : row.session3;
+      const d1 = parsedSess.gv1;
+      const d2 = parsedSess.gv2;
 
-      let scoreVal: number | null = null;
-      let isExempt = false;
-
-      if (idx === 0) {
-        scoreVal = row.session1Score;
-        isExempt = row.session1Exempt;
-      } else if (idx === 1) {
-        scoreVal = row.session2Score;
-        isExempt = row.session2Exempt;
-      } else if (idx === 2) {
-        scoreVal = row.session3Score;
-        isExempt = row.session3Exempt;
+      let score1 = exSession?.scoreTeacher1 ?? 100;
+      let is1Graded = Boolean(exSession?.teacher1Score?.isGraded);
+      if (d1.isExempt) {
+        is1Graded = false;
+      } else if (d1.totalScore !== null) {
+        score1 = d1.totalScore;
+        is1Graded = true;
       }
 
-      // If no score in excel row for this session, fallback to existing or providedAvg or 100
+      let score2 = exSession?.scoreTeacher2 ?? 100;
+      let is2Graded = Boolean(exSession?.teacher2Score?.isGraded);
+      if (d2.isExempt) {
+        is2Graded = false;
+      } else if (d2.totalScore !== null) {
+        score2 = d2.totalScore;
+        is2Graded = true;
+      }
+
+      // Final session score: average of graded teachers
       let finalSessionScore = 100;
-      if (scoreVal !== null) {
-        finalSessionScore = scoreVal;
-      } else if (row.providedAvg !== undefined) {
-        finalSessionScore = row.providedAvg;
+      const isExempt = parsedSess.isExempt || (d1.isExempt && d2.isExempt);
+
+      if (isExempt) {
+        finalSessionScore = 100;
+      } else if (is1Graded && is2Graded) {
+        finalSessionScore = Math.round(((score1 + score2) / 2) * 100) / 100;
+      } else if (is1Graded) {
+        finalSessionScore = score1;
+      } else if (is2Graded) {
+        finalSessionScore = score2;
       } else if (exSession && exSession.totalScore !== undefined) {
         finalSessionScore = exSession.totalScore;
-        isExempt = Boolean(exSession.isExempt);
       }
 
-      const critScore = Math.round((finalSessionScore / 5) * 100) / 100;
+      const critDefault1 = Math.round((score1 / 5) * 100) / 100;
+      const cc1 = d1.chuyenCan !== null ? d1.chuyenCan : critDefault1;
+      const ht1 = d1.hinhThuc !== null ? d1.hinhThuc : critDefault1;
+      const nd1 = d1.noiDung !== null ? d1.noiDung : critDefault1;
+      const nn1 = d1.neNep !== null ? d1.neNep : critDefault1;
+      const kq1 = d1.ketQua !== null ? d1.ketQua : critDefault1;
+      const comment1 = d1.teacherComment || exSession?.teacher1Score?.teacherComment || '';
+
+      const critDefault2 = Math.round((score2 / 5) * 100) / 100;
+      const cc2 = d2.chuyenCan !== null ? d2.chuyenCan : critDefault2;
+      const ht2 = d2.hinhThuc !== null ? d2.hinhThuc : critDefault2;
+      const nd2 = d2.noiDung !== null ? d2.noiDung : critDefault2;
+      const nn2 = d2.neNep !== null ? d2.neNep : critDefault2;
+      const kq2 = d2.ketQua !== null ? d2.ketQua : critDefault2;
+      const comment2 = d2.teacherComment || exSession?.teacher2Score?.teacherComment || '';
 
       const t1Eval: TeacherGradingEvaluation = {
         teacherUsername: pair.teacher1 || exSession?.teacher1Score?.teacherUsername,
         teacherName: pair.teacher1 || exSession?.teacher1Score?.teacherName,
-        criteriaChuyenCan: critScore,
-        criteriaHinhThuc: critScore,
-        criteriaNoiDung: critScore,
-        criteriaNeNep: critScore,
-        criteriaKetQua: critScore,
-        teacherComment: exSession?.teacher1Score?.teacherComment || '',
-        totalScore: finalSessionScore,
-        isGraded: !isExempt,
+        criteriaChuyenCan: cc1,
+        criteriaHinhThuc: ht1,
+        criteriaNoiDung: nd1,
+        criteriaNeNep: nn1,
+        criteriaKetQua: kq1,
+        teacherComment: comment1,
+        totalScore: score1,
+        isGraded: is1Graded,
       };
 
       const t2Eval: TeacherGradingEvaluation = {
         teacherUsername: pair.teacher2 || exSession?.teacher2Score?.teacherUsername,
         teacherName: pair.teacher2 || exSession?.teacher2Score?.teacherName,
-        criteriaChuyenCan: critScore,
-        criteriaHinhThuc: critScore,
-        criteriaNoiDung: critScore,
-        criteriaNeNep: critScore,
-        criteriaKetQua: critScore,
-        teacherComment: exSession?.teacher2Score?.teacherComment || '',
-        totalScore: finalSessionScore,
-        isGraded: !isExempt,
+        criteriaChuyenCan: cc2,
+        criteriaHinhThuc: ht2,
+        criteriaNoiDung: nd2,
+        criteriaNeNep: nn2,
+        criteriaKetQua: kq2,
+        teacherComment: comment2,
+        totalScore: score2,
+        isGraded: is2Graded,
       };
+
+      // Combined criteria
+      const avgCC = Math.round(((cc1 + cc2) / 2) * 100) / 100;
+      const avgHT = Math.round(((ht1 + ht2) / 2) * 100) / 100;
+      const avgND = Math.round(((nd1 + nd2) / 2) * 100) / 100;
+      const avgNN = Math.round(((nn1 + nn2) / 2) * 100) / 100;
+      const avgKQ = Math.round(((kq1 + kq2) / 2) * 100) / 100;
+
+      const combinedComments = [
+        comment1 ? `[GV1]: ${comment1}` : '',
+        comment2 ? `[GV2]: ${comment2}` : '',
+      ].filter(Boolean).join(' • ');
 
       return {
         sessionNumber: sessionNum,
@@ -577,14 +977,19 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
         exemptAuthor: isExempt ? user?.username || 'Excel Import' : undefined,
         teacher1Score: t1Eval,
         teacher2Score: t2Eval,
-        scoreTeacher1: finalSessionScore,
-        scoreTeacher2: finalSessionScore,
-        criteriaChuyenCan: critScore,
-        criteriaHinhThuc: critScore,
-        criteriaNoiDung: critScore,
-        criteriaNeNep: critScore,
-        criteriaKetQua: critScore,
-        teacherComment: exSession?.teacherComment || '',
+        scoreTeacher1: score1,
+        scoreTeacher2: score2,
+        criteriaChuyenCan: avgCC,
+        criteriaHinhThuc: avgHT,
+        criteriaNoiDung: avgND,
+        criteriaNeNep: avgNN,
+        criteriaKetQua: avgKQ,
+        chuyenCan: avgCC,
+        hinhThuc: avgHT,
+        noiDung: avgND,
+        neNep: avgNN,
+        ketQuaTuHoc: avgKQ,
+        teacherComment: combinedComments || exSession?.teacherComment || '',
         totalScore: finalSessionScore,
         attendanceRate: 100,
         note: exSession?.note || '',
@@ -605,10 +1010,10 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
       return;
     }
 
-    if (!hasSelfStudyPermission) {
+    if (!isUserAdmin) {
       setStatusMessage({
         type: 'error',
-        text: 'Chỉ tài khoản Quản trị viên hoặc cán bộ có quyền Chấm điểm tự học mới có thể nhập điểm.',
+        text: 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền nhập điểm từ file Excel.',
       });
       return;
     }
@@ -661,7 +1066,7 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
 
       setStatusMessage({
         type: 'success',
-        text: `Đã nhập và cập nhật thành công điểm thi đua tự học Tuần ${targetWeek} cho ${scoresPayload.length} chi đoàn! Dữ liệu đã được lưu an toàn lên hệ thống.`,
+        text: `Đã nhập và cập nhật thành công điểm thi đua tự học (GV1 & GV2) Tuần ${targetWeek} cho ${scoresPayload.length} chi đoàn!`,
       });
 
       setTimeout(() => {
@@ -702,6 +1107,96 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
     return { total, valid, warning, error };
   }, [parsedRows]);
 
+  if (!isOpen) return null;
+
+  const renderSessionPreviewCell = (sess: ParsedSelfStudySession) => {
+    if (viewTeacherMode === 'gv1') {
+      const d1 = sess.gv1;
+      if (d1.isExempt) return <span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">Miễn</span>;
+      if (d1.totalScore !== null) {
+        return (
+          <div className="flex flex-col items-center">
+            <span className="font-bold text-slate-800 font-mono text-xs">{d1.totalScore.toFixed(1)}đ</span>
+            {d1.hasCriteria && (
+              <span className="text-[9px] font-mono text-slate-400">
+                {d1.chuyenCan}/{d1.hinhThuc}/{d1.noiDung}/{d1.neNep}/{d1.ketQua}
+              </span>
+            )}
+            {d1.teacherComment && (
+              <span className="text-[9px] text-blue-600 italic truncate max-w-[100px]" title={d1.teacherComment}>
+                {d1.teacherComment}
+              </span>
+            )}
+          </div>
+        );
+      }
+      return <span className="text-slate-300">-</span>;
+    }
+
+    if (viewTeacherMode === 'gv2') {
+      const d2 = sess.gv2;
+      if (d2.isExempt) return <span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">Miễn</span>;
+      if (d2.totalScore !== null) {
+        return (
+          <div className="flex flex-col items-center">
+            <span className="font-bold text-slate-800 font-mono text-xs">{d2.totalScore.toFixed(1)}đ</span>
+            {d2.hasCriteria && (
+              <span className="text-[9px] font-mono text-slate-400">
+                {d2.chuyenCan}/{d2.hinhThuc}/{d2.noiDung}/{d2.neNep}/{d2.ketQua}
+              </span>
+            )}
+            {d2.teacherComment && (
+              <span className="text-[9px] text-emerald-600 italic truncate max-w-[100px]" title={d2.teacherComment}>
+                {d2.teacherComment}
+              </span>
+            )}
+          </div>
+        );
+      }
+      return <span className="text-slate-300">-</span>;
+    }
+
+    // Combined Mode
+    if (sess.isExempt) {
+      return (
+        <span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
+          Miễn
+        </span>
+      );
+    }
+
+    if (sess.finalScore !== null) {
+      const gv1Text = sess.gv1.totalScore !== null ? `GV1: ${sess.gv1.totalScore.toFixed(1)}đ` : 'GV1: -';
+      const gv2Text = sess.gv2.totalScore !== null ? `GV2: ${sess.gv2.totalScore.toFixed(1)}đ` : 'GV2: -';
+
+      return (
+        <div className="flex flex-col items-center gap-0.5">
+          <span className="font-black text-slate-900 font-mono text-xs">{sess.finalScore.toFixed(1)}đ</span>
+          <div className="flex items-center gap-1 text-[9px] font-mono text-slate-500">
+            <span className={sess.gv1.totalScore !== null ? 'text-blue-700 font-bold' : 'text-slate-300'}>
+              {gv1Text}
+            </span>
+            <span>•</span>
+            <span className={sess.gv2.totalScore !== null ? 'text-emerald-700 font-bold' : 'text-slate-300'}>
+              {gv2Text}
+            </span>
+          </div>
+          {(sess.gv1.teacherComment || sess.gv2.teacherComment) && (
+            <span
+              className="text-[9px] text-slate-500 italic truncate max-w-[130px] flex items-center gap-0.5"
+              title={`[GV1]: ${sess.gv1.teacherComment || 'Không có'} | [GV2]: ${sess.gv2.teacherComment || 'Không có'}`}
+            >
+              <MessageSquare className="w-2.5 h-2.5 text-blue-500 shrink-0" />
+              <span>{sess.gv1.teacherComment || sess.gv2.teacherComment}</span>
+            </span>
+          )}
+        </div>
+      );
+    }
+
+    return <span className="text-slate-300">-</span>;
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-slate-900/60 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-200">
       <div className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[92vh]">
@@ -715,7 +1210,7 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
               <div className="text-[11px] font-bold text-blue-200 uppercase tracking-wider flex items-center gap-1.5">
                 <span>Thi đua tự học</span>
                 <span>•</span>
-                <span>Nhập dữ liệu hàng loạt</span>
+                <span>File 2 Giáo viên (Sheet GV1 & GV2)</span>
               </div>
               <h2 className="text-base sm:text-lg font-black tracking-tight flex items-center gap-2">
                 <span>NHẬP ĐIỂM THI ĐUA TỰ HỌC TỪ FILE EXCEL</span>
@@ -736,7 +1231,7 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
           <div className="flex items-center gap-2.5">
             <label className="text-xs font-black text-slate-700 uppercase flex items-center gap-1.5">
               <Calendar className="w-3.5 h-3.5 text-[#00529C]" />
-              <span>Tuần học áp dụng:</span>
+              <span>Tuần áp dụng:</span>
             </label>
             <select
               value={targetWeek}
@@ -770,10 +1265,10 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
             type="button"
             onClick={handleDownloadTemplate}
             className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-emerald-50 border border-emerald-300 hover:border-emerald-500 text-emerald-700 text-xs font-black shadow-2xs flex items-center gap-1.5 transition-all cursor-pointer active:scale-95"
-            title="Tải về file Excel mẫu đã điền sẵn danh sách các lớp trong trường"
+            title="Tải về file Excel mẫu chuẩn gồm 2 sheet: GV1 và GV2"
           >
             <Download className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Tải file mẫu Excel</span>
+            <span>Tải file mẫu Excel (2 Sheet: GV1 & GV2)</span>
           </button>
         </div>
 
@@ -824,7 +1319,7 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
               if (droppedFile) handleProcessFile(droppedFile);
             }}
             onClick={() => fileInputRef.current?.click()}
-            className={`border-2 border-dashed rounded-3xl p-6 sm:p-8 text-center cursor-pointer transition-all flex flex-col items-center justify-center gap-3 ${
+            className={`border-2 border-dashed rounded-3xl p-5 sm:p-7 text-center cursor-pointer transition-all flex flex-col items-center justify-center gap-2.5 ${
               isDragging
                 ? 'border-[#00529C] bg-blue-50/70 scale-[0.99]'
                 : file
@@ -844,16 +1339,16 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
             />
 
             <div
-              className={`w-14 h-14 rounded-2xl flex items-center justify-center transition-all ${
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center transition-all ${
                 file
                   ? 'bg-emerald-600 text-white shadow-md'
                   : 'bg-[#00529C]/10 text-[#00529C]'
               }`}
             >
-              {file ? <FileSpreadsheet className="w-7 h-7" /> : <Upload className="w-7 h-7" />}
+              {file ? <FileSpreadsheet className="w-6 h-6" /> : <Upload className="w-6 h-6" />}
             </div>
 
-            <div className="space-y-1 max-w-md">
+            <div className="space-y-1 max-w-lg">
               <div className="text-sm font-black text-slate-800">
                 {file ? (
                   <span className="text-emerald-700 flex items-center justify-center gap-1.5">
@@ -861,28 +1356,53 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
                     <strong className="underline">{file.name}</strong>
                   </span>
                 ) : (
-                  <span>Kéo thả file Excel vào đây hoặc bấm để chọn file</span>
+                  <span>Kéo thả file Excel (2 Sheet: GV1 & GV2) vào đây hoặc bấm để chọn file</span>
                 )}
               </div>
               <p className="text-xs text-slate-500">
-                Hỗ trợ định dạng <strong>.xlsx, .xls, .csv</strong>. Tự động nhận diện cột: <em>Chi đoàn/Lớp, Buổi 1, Buổi 2, Buổi 3, Điểm TB, Ghi chú</em>.
+                Hệ thống tự động đọc đồng thời <strong>Sheet GV1</strong> và <strong>Sheet GV2</strong>, tính điểm trung bình buổi = (Điểm GV1 + Điểm GV2) / 2.
               </p>
             </div>
 
+            {/* Detected Sheets Badges */}
             {file && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setFile(null);
-                  setParsedRows([]);
-                  if (fileInputRef.current) fileInputRef.current.value = '';
-                }}
-                className="mt-1 px-3 py-1 rounded-xl bg-slate-200 hover:bg-rose-100 hover:text-rose-700 text-slate-700 text-xs font-bold transition-all cursor-pointer flex items-center gap-1"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Chọn file khác</span>
-              </button>
+              <div className="flex items-center gap-2 flex-wrap justify-center pt-1">
+                <span
+                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border flex items-center gap-1 ${
+                    detectedSheetsInfo.gv1Found
+                      ? 'bg-blue-100 text-blue-800 border-blue-300'
+                      : 'bg-slate-100 text-slate-500 border-slate-300'
+                  }`}
+                >
+                  <Users className="w-3 h-3 text-blue-600" />
+                  <span>Sheet GV1: {detectedSheetsInfo.gv1Found ? 'Đã tìm thấy' : 'Không có'}</span>
+                </span>
+
+                <span
+                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border flex items-center gap-1 ${
+                    detectedSheetsInfo.gv2Found
+                      ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                      : 'bg-slate-100 text-slate-500 border-slate-300'
+                  }`}
+                >
+                  <Users className="w-3 h-3 text-emerald-600" />
+                  <span>Sheet GV2: {detectedSheetsInfo.gv2Found ? 'Đã tìm thấy' : 'Không có'}</span>
+                </span>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setFile(null);
+                    setParsedRows([]);
+                    if (fileInputRef.current) fileInputRef.current.value = '';
+                  }}
+                  className="px-2.5 py-0.5 rounded-full bg-slate-200 hover:bg-rose-100 hover:text-rose-700 text-slate-700 text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1"
+                >
+                  <X className="w-3 h-3" />
+                  <span>Đổi file khác</span>
+                </button>
+              </div>
             )}
           </div>
 
@@ -890,20 +1410,29 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
           <div className="bg-slate-50 rounded-2xl p-3 sm:p-4 border border-slate-200/90 space-y-2">
             <div className="text-xs font-black text-slate-800 uppercase flex items-center gap-1.5">
               <HelpCircle className="w-3.5 h-3.5 text-[#00529C]" />
-              <span>Quy tắc nhập file Excel chuẩn xác:</span>
+              <span>Cơ chế chấm điểm 2 Giáo viên (Sheet GV1 & GV2):</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] text-slate-600">
               <div className="bg-white p-2.5 rounded-xl border border-slate-200/80">
-                <span className="font-bold text-slate-800 block text-xs mb-0.5">1. Điểm số thang 100</span>
-                Điểm từng buổi nhập từ 0 đến 100 (cho phép số thập phân như 98.5 hoặc 95,5).
+                <span className="font-bold text-blue-800 block text-xs mb-0.5 flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-blue-600 inline-block" />
+                  <span>Sheet GV1 (Giáo viên 1)</span>
+                </span>
+                Nhập 5 tiêu chí (0-20đ) & nhận xét của GV1 cho Buổi 1, 2, 3.
               </div>
               <div className="bg-white p-2.5 rounded-xl border border-slate-200/80">
-                <span className="font-bold text-slate-800 block text-xs mb-0.5">2. Tiết miễn / Không chấm</span>
-                Điền ký tự <strong>K</strong>, <strong>P</strong>, <strong>Miễn</strong> hoặc để trống nếu buổi đó không chấm.
+                <span className="font-bold text-emerald-800 block text-xs mb-0.5 flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-emerald-600 inline-block" />
+                  <span>Sheet GV2 (Giáo viên 2)</span>
+                </span>
+                Nhập 5 tiêu chí (0-20đ) & nhận xét của GV2 cho Buổi 1, 2, 3.
               </div>
               <div className="bg-white p-2.5 rounded-xl border border-slate-200/80">
-                <span className="font-bold text-slate-800 block text-xs mb-0.5">3. Tên Chi đoàn / Lớp</span>
-                Khớp với danh sách của trường (vd: <em>10A1, 11B2...</em>). Tự động bỏ qua chữ "Lớp" hoặc khoảng trắng.
+                <span className="font-bold text-amber-800 block text-xs mb-0.5 flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-amber-600 inline-block" />
+                  <span>Tổng hợp tự động</span>
+                </span>
+                Hệ thống cộng trung bình: Điểm buổi = (Điểm GV1 + Điểm GV2) / 2.
               </div>
             </div>
           </div>
@@ -916,7 +1445,7 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-bold text-slate-700">Tổng cộng:</span>
                   <span className="text-xs font-black bg-slate-100 text-slate-800 px-2 py-0.5 rounded-lg border border-slate-200">
-                    {stats.total} dòng
+                    {stats.total} chi đoàn
                   </span>
                   <span className="text-xs font-black bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-lg border border-emerald-200 flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3 text-emerald-600" />
@@ -930,44 +1459,45 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  {/* Status Filter */}
-                  <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-xl">
+                <div className="flex items-center gap-2 flex-wrap">
+                  {/* Teacher View Mode Toggle */}
+                  <div className="flex items-center gap-1 bg-blue-50/80 p-0.5 rounded-xl border border-blue-200">
                     <button
                       type="button"
-                      onClick={() => setFilterStatus('all')}
+                      onClick={() => setViewTeacherMode('combined')}
                       className={`px-2 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                        filterStatus === 'all'
-                          ? 'bg-white text-slate-900 shadow-2xs'
-                          : 'text-slate-600 hover:text-slate-900'
+                        viewTeacherMode === 'combined'
+                          ? 'bg-[#00529C] text-white shadow-2xs'
+                          : 'text-blue-900 hover:bg-blue-100/60'
                       }`}
+                      title="Xem điểm tổng hợp trung bình cả 2 GV"
                     >
-                      Tất cả ({parsedRows.length})
+                      Tổng hợp (GV1 & GV2)
                     </button>
                     <button
                       type="button"
-                      onClick={() => setFilterStatus('valid')}
+                      onClick={() => setViewTeacherMode('gv1')}
                       className={`px-2 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                        filterStatus === 'valid'
+                        viewTeacherMode === 'gv1'
+                          ? 'bg-blue-600 text-white shadow-2xs'
+                          : 'text-blue-800 hover:bg-blue-100/60'
+                      }`}
+                      title="Xem riêng điểm của Giáo viên 1"
+                    >
+                      Xem GV1
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewTeacherMode('gv2')}
+                      className={`px-2 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
+                        viewTeacherMode === 'gv2'
                           ? 'bg-emerald-600 text-white shadow-2xs'
-                          : 'text-emerald-700 hover:text-emerald-900'
+                          : 'text-emerald-800 hover:bg-emerald-100/60'
                       }`}
+                      title="Xem riêng điểm của Giáo viên 2"
                     >
-                      Hợp lệ ({stats.valid + stats.warning})
+                      Xem GV2
                     </button>
-                    {stats.error > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setFilterStatus('error')}
-                        className={`px-2 py-1 text-[11px] font-bold rounded-lg transition-all cursor-pointer ${
-                          filterStatus === 'error'
-                            ? 'bg-rose-600 text-white shadow-2xs'
-                            : 'text-rose-700 hover:text-rose-900'
-                        }`}
-                      >
-                        Lỗi ({stats.error})
-                      </button>
-                    )}
                   </div>
 
                   {/* Search Input */}
@@ -978,7 +1508,7 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
                       placeholder="Tìm lớp..."
                       value={searchTerm}
                       onChange={(e) => setSearchTerm(e.target.value)}
-                      className="pl-7 pr-2.5 py-1 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:bg-white outline-none focus:ring-1 focus:ring-[#00529C] w-28 sm:w-36"
+                      className="pl-7 pr-2.5 py-1 text-xs border border-slate-200 rounded-xl bg-slate-50 focus:bg-white outline-none focus:ring-1 focus:ring-[#00529C] w-24 sm:w-32"
                     />
                   </div>
                 </div>
@@ -989,21 +1519,20 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-slate-100 text-slate-700 font-black uppercase text-[10px] tracking-wider sticky top-0 z-10 border-b border-slate-200">
                     <tr>
-                      <th className="py-2.5 px-3 text-center w-12">Trạng thái</th>
+                      <th className="py-2.5 px-3 text-center w-10">Trạng thái</th>
                       <th className="py-2.5 px-3">Chi đoàn</th>
                       <th className="py-2.5 px-3 text-center">Buổi 1</th>
                       <th className="py-2.5 px-3 text-center">Buổi 2</th>
                       <th className="py-2.5 px-3 text-center">Buổi 3</th>
                       <th className="py-2.5 px-3 text-center">Điểm TB Tuần</th>
-                      <th className="py-2.5 px-3">Ghi chú</th>
                       <th className="py-2.5 px-3">Thông báo / Ghi nhận</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium">
                     {filteredRows.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="py-8 text-center text-slate-400 italic">
-                          Không tìm thấy dòng dữ liệu nào phù hợp với bộ lọc.
+                        <td colSpan={7} className="py-8 text-center text-slate-400 italic">
+                          Không tìm thấy chi đoàn nào phù hợp.
                         </td>
                       </tr>
                     ) : (
@@ -1045,50 +1574,27 @@ export const SelfStudyExcelImporterModal: React.FC<SelfStudyExcelImporterModalPr
                             </div>
                           </td>
 
-                          <td className="py-2 px-3 text-center font-mono">
-                            {row.session1Exempt ? (
-                              <span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
-                                Miễn
-                              </span>
-                            ) : row.session1Score !== null ? (
-                              <span className="font-bold text-slate-800">{row.session1Score}</span>
-                            ) : (
-                              <span className="text-slate-300">-</span>
-                            )}
+                          {/* Buổi 1 */}
+                          <td className="py-2 px-3 text-center">
+                            {renderSessionPreviewCell(row.session1)}
                           </td>
 
-                          <td className="py-2 px-3 text-center font-mono">
-                            {row.session2Exempt ? (
-                              <span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
-                                Miễn
-                              </span>
-                            ) : row.session2Score !== null ? (
-                              <span className="font-bold text-slate-800">{row.session2Score}</span>
-                            ) : (
-                              <span className="text-slate-300">-</span>
-                            )}
+                          {/* Buổi 2 */}
+                          <td className="py-2 px-3 text-center">
+                            {renderSessionPreviewCell(row.session2)}
                           </td>
 
-                          <td className="py-2 px-3 text-center font-mono">
-                            {row.session3Exempt ? (
-                              <span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded">
-                                Miễn
-                              </span>
-                            ) : row.session3Score !== null ? (
-                              <span className="font-bold text-slate-800">{row.session3Score}</span>
-                            ) : (
-                              <span className="text-slate-300">-</span>
-                            )}
+                          {/* Buổi 3 */}
+                          <td className="py-2 px-3 text-center">
+                            {renderSessionPreviewCell(row.session3)}
                           </td>
 
-                          <td className="py-2 px-3 text-center font-mono font-bold text-[#00529C]">
+                          {/* Final Weekly Average */}
+                          <td className="py-2 px-3 text-center font-mono font-black text-[#00529C] text-xs">
                             {row.finalAvg.toFixed(2)}đ
                           </td>
 
-                          <td className="py-2 px-3 text-slate-600 truncate max-w-[120px]" title={row.note}>
-                            {row.note || '-'}
-                          </td>
-
+                          {/* Messages */}
                           <td className="py-2 px-3 text-[11px]">
                             {row.messages.length > 0 ? (
                               <div

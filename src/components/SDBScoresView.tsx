@@ -91,6 +91,10 @@ export const SDBScoresView: React.FC<SDBScoresViewProps> = ({
 
   // Handle click to trigger file browser
   const handleUploadClick = () => {
+    if (!isAdmin) {
+      setMsg({ type: 'error', text: 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền tải lên file Excel để nhập điểm SĐB!' });
+      return;
+    }
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
       fileInputRef.current.click();
@@ -102,8 +106,13 @@ export const SDBScoresView: React.FC<SDBScoresViewProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (!hasSdbPerm || isWeekLocked) {
-      setMsg({ type: 'error', text: 'Tài khoản không có quyền hoặc tuần học này đã bị khóa!' });
+    if (!isAdmin || isWeekLocked) {
+      setMsg({
+        type: 'error',
+        text: !isAdmin
+          ? 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền tải lên file Excel để nhập điểm SĐB!'
+          : 'Tuần học này đã bị khóa!',
+      });
       return;
     }
 
@@ -463,12 +472,22 @@ export const SDBScoresView: React.FC<SDBScoresViewProps> = ({
                 type="button"
                 id="btn-upload-sdb-excel"
                 onClick={handleUploadClick}
-                disabled={isImporting}
-                className="w-10 h-10 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl flex items-center justify-center shadow-xs cursor-pointer active:scale-95 transition-all border border-emerald-400/40 shrink-0"
-                title={isImporting ? 'Đang đọc file Excel...' : 'Tải lên file Excel để nhập điểm SĐB'}
+                disabled={isImporting || !isAdmin}
+                className={`w-10 h-10 rounded-2xl flex items-center justify-center shadow-xs transition-all shrink-0 ${
+                  !isAdmin
+                    ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
+                    : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer active:scale-95 border border-emerald-400/40'
+                }`}
+                title={
+                  !isAdmin
+                    ? 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền tải lên file Excel để nhập điểm SĐB'
+                    : isImporting
+                    ? 'Đang đọc file Excel...'
+                    : 'Tải lên file Excel để nhập điểm SĐB'
+                }
                 aria-label="Tải lên file Excel"
               >
-                <FileSpreadsheet className="w-4 h-4 text-emerald-100" />
+                <FileSpreadsheet className={`w-4 h-4 ${!isAdmin ? 'text-slate-400' : 'text-emerald-100'}`} />
               </button>
               <button
                 type="button"
