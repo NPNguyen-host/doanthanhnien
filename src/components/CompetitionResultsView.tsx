@@ -10,6 +10,7 @@ import {
   SelfStudyConfig,
   UserSession,
   WeekInfo,
+  isWeekSelfStudyDisabled,
 } from '../types';
 
 interface CompetitionResultsViewProps {
@@ -88,6 +89,11 @@ export const CompetitionResultsView: React.FC<CompetitionResultsViewProps> = ({
             >
               <GraduationCap className={`w-4 h-4 ${effectiveSubTab === 'self-study' ? 'text-emerald-400' : 'text-emerald-600'}`} />
               <span>Thi đua tự học</span>
+              {isWeekSelfStudyDisabled(currentWeekInfo) && (
+                <span className="text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded-full font-bold ml-1 border border-rose-200">
+                  Đã tắt
+                </span>
+              )}
             </button>
           </div>
 

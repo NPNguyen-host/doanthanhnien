@@ -30,6 +30,7 @@ import {
   Dna,
   Microscope,
   Droplet,
+  PowerOff,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -41,6 +42,7 @@ import {
   WeekInfo,
   isWeekFlagLocked,
   isWeekSelfStudyLocked,
+  isWeekSelfStudyDisabled,
 } from '../types';
 
 interface WeeklyRankingViewProps {
@@ -148,6 +150,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
 
   // 2. Process "Thi đua tự học" data
   const selfStudyLeaderboard = useMemo(() => {
+    if (isWeekSelfStudyDisabled(weekInfo)) return [];
     const computeTeacherEvalTotal = (evalRec?: any): number => {
       if (!evalRec) return 100;
       const c = Number(evalRec.criteriaChuyenCan ?? 20);
@@ -335,6 +338,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
       XLSX.utils.book_append_sheet(wb, ws, `Thi_Dua_Duoi_Co_Tuan_${weekInfo?.weekNumber || 1}`);
       XLSX.writeFile(wb, `Bang_Xep_Hang_Duoi_Co_Tuan_${weekInfo?.weekNumber || 1}.xlsx`);
     } else {
+      if (isSelfStudyWeekDisabled) return;
       const data = selfStudyLeaderboard.map((s, idx) => ({
         'Hạng': idx + 1,
         'Lớp / Chi đoàn': s.className,
@@ -359,6 +363,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
 
   const isFlagLocked = isWeekFlagLocked(weekInfo);
   const isSelfStudyLocked = isWeekSelfStudyLocked(weekInfo);
+  const isSelfStudyWeekDisabled = isWeekSelfStudyDisabled(weekInfo);
 
   // Phân quyền xem bảng xếp hạng thi đua dưới cờ:
   // 1. Khi tuần đã khóa điểm: Khách và tất cả tài khoản đều xem được.
@@ -515,6 +520,11 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
               >
                 <GraduationCap className={`w-4 h-4 ${effectiveSubTab === 'self-study' ? 'text-emerald-300' : 'text-emerald-600'}`} />
                 <span>Thi đua tự học</span>
+                {isSelfStudyWeekDisabled && (
+                  <span className="text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded-full font-bold ml-1 border border-rose-200">
+                    Đã tắt
+                  </span>
+                )}
               </button>
             </div>
 
@@ -782,7 +792,21 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
             </div>
           )
         ) : (
-          !canViewSelfStudyResults ? (
+          isSelfStudyWeekDisabled ? (
+            <div className="py-12 sm:py-16 text-center space-y-4 bg-slate-50/60 rounded-3xl border border-slate-200">
+              <div className="w-16 h-16 rounded-3xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto shadow-xs">
+                <PowerOff className="w-8 h-8 text-rose-600" />
+              </div>
+              <div className="max-w-md mx-auto space-y-2 px-4">
+                <h3 className="text-lg font-black text-slate-900 uppercase">
+                  Tuần này không tính thi đua tự học
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  Điểm thi đua tự học của <strong>Tuần {weekInfo?.weekNumber || 1}</strong> đã được cài đặt <strong>tắt chấm điểm thi đua</strong> trong Bảng kết quả tự học. Kết quả tự học của tuần này không áp dụng xếp hạng và không trao cờ luân lưu.
+                </p>
+              </div>
+            </div>
+          ) : !canViewSelfStudyResults ? (
             <div className="py-12 sm:py-16 text-center space-y-4 bg-slate-50/60 rounded-3xl border border-slate-200">
               <div className="w-16 h-16 rounded-3xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center mx-auto shadow-xs">
                 <Lock className="w-8 h-8" />

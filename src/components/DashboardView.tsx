@@ -25,6 +25,7 @@ import {
   Medal,
   Lock,
   Eye,
+  PowerOff,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -53,6 +54,7 @@ import {
   SelfStudyConfig,
   isWeekFlagLocked,
   isWeekSelfStudyLocked,
+  isWeekSelfStudyDisabled,
 } from '../types';
 
 interface DashboardViewProps {
@@ -353,15 +355,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   // Self-Study Status & Analytics Computations
   const isSelfStudyEnabled = selfStudyConfig?.enabled !== false;
+  const isSelfStudyWeekDisabled = isWeekSelfStudyDisabled(currentWeekInfo);
 
   const weekSelfStudyScores = useMemo(() => {
-    if (!isSelfStudyEnabled || !selfStudyScores) return [];
+    if (!isSelfStudyEnabled || !selfStudyScores || isSelfStudyWeekDisabled) return [];
     return selfStudyScores.filter((s) => s.week === selectedWeek);
-  }, [selfStudyScores, selectedWeek, isSelfStudyEnabled]);
+  }, [selfStudyScores, selectedWeek, isSelfStudyEnabled, isSelfStudyWeekDisabled]);
 
   // Self-study leaders per grade (Khối 10, Khối 11, Khối 12)
   const selfStudyGradeLeaders = useMemo(() => {
-    if (!isSelfStudyEnabled) return [];
+    if (!isSelfStudyEnabled || isSelfStudyWeekDisabled) return [];
 
     return [10, 11, 12].map((grade) => {
       const gradeClasses = classes.filter((c) => c.grade === grade);
@@ -393,22 +396,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         avgGradeScore: avg,
       };
     });
-  }, [isSelfStudyEnabled, weekSelfStudyScores, classes, isSelfStudyLocked]);
+  }, [isSelfStudyEnabled, isSelfStudyWeekDisabled, weekSelfStudyScores, classes, isSelfStudyLocked]);
 
   // Chart Data: Self-Study Grade Comparison
   const selfStudyGradeChartData = useMemo(() => {
-    if (!isSelfStudyEnabled) return [];
+    if (!isSelfStudyEnabled || isSelfStudyWeekDisabled) return [];
     return selfStudyGradeLeaders.map((g) => ({
       name: `Khối ${g.grade}`,
       'Điểm TB Tự Học': g.avgGradeScore,
       'Điểm Dẫn Đầu': g.topClass?.score || 20,
       leadingClass: g.topClass?.className || '',
     }));
-  }, [isSelfStudyEnabled, selfStudyGradeLeaders]);
+  }, [isSelfStudyEnabled, isSelfStudyWeekDisabled, selfStudyGradeLeaders]);
 
   // Discipline rating distribution in self-study
   const selfStudyDisciplineChartData = useMemo(() => {
-    if (!isSelfStudyEnabled || weekSelfStudyScores.length === 0) return [];
+    if (!isSelfStudyEnabled || isSelfStudyWeekDisabled || weekSelfStudyScores.length === 0) return [];
     const counts: Record<string, number> = { 'Xuất sắc': 0, 'Tốt': 0, 'Khá': 0, 'Cần nhắc nhở': 0 };
     weekSelfStudyScores.forEach((s) => {
       const rating = s.disciplineRating || 'Xuất sắc';
@@ -418,11 +421,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return Object.entries(counts)
       .filter(([_, val]) => val > 0)
       .map(([name, value]) => ({ name, value }));
-  }, [isSelfStudyEnabled, weekSelfStudyScores]);
+  }, [isSelfStudyEnabled, isSelfStudyWeekDisabled, weekSelfStudyScores]);
 
   // Ranked self-study classes grouped by Grade (Khối 10: 1->n, Khối 11: 1->n, Khối 12: 1->n)
   const selfStudyRankedByGrade = useMemo(() => {
-    if (!isSelfStudyEnabled) return [];
+    if (!isSelfStudyEnabled || isSelfStudyWeekDisabled) return [];
     
     const result: Array<{
       classId: string;
@@ -1365,7 +1368,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <h3 className="text-xl sm:text-2xl font-black text-white tracking-tight uppercase">
                     📚 THI ĐUA TỰ HỌC TUẦN {selectedWeek}
                   </h3>
-                  {!isSelfStudyLocked && (
+                  {isSelfStudyWeekDisabled ? (
+                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 bg-rose-500 text-white shadow-2xs border border-rose-300">
+                      <PowerOff className="w-3 h-3" />
+                      <span>Đã tắt thi đua tuần này</span>
+                    </span>
+                  ) : !isSelfStudyLocked ? (
                     <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 ${
                       canViewSelfStudyResults
                         ? 'bg-amber-300 text-amber-950 shadow-2xs'
@@ -1374,13 +1382,27 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       {canViewSelfStudyResults ? <Eye className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
                       <span>{canViewSelfStudyResults ? 'Chưa khóa điểm (Xem trước)' : 'Chưa khóa điểm'}</span>
                     </span>
-                  )}
+                  ) : null}
                 </div>
               </div>
             </div>
           </div>
 
-          {/* 3 Grade Leaders Cards (Khối 10, Khối 11, Khối 12) */}
+          {isSelfStudyWeekDisabled ? (
+            <div className="bg-white rounded-3xl p-8 sm:p-12 text-center border border-slate-200/90 shadow-xs space-y-3">
+              <div className="w-14 h-14 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto shadow-2xs">
+                <PowerOff className="w-7 h-7 text-rose-600" />
+              </div>
+              <h4 className="text-base sm:text-lg font-black text-slate-800 uppercase">
+                Tuần {selectedWeek} không tính điểm thi đua tự học
+              </h4>
+              <p className="text-xs sm:text-sm text-slate-500 max-w-lg mx-auto leading-relaxed">
+                Tuần học này đã được Quản trị viên cài đặt <strong>tắt chấm điểm thi đua tự học</strong> trong Bảng kết quả tự học. Các kết quả xếp hạng, điểm số và biểu đồ thi đua tự học của tuần này không hiển thị.
+              </p>
+            </div>
+          ) : (
+            <>
+              {/* 3 Grade Leaders Cards (Khối 10, Khối 11, Khối 12) */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {selfStudyGradeLeaders.map((g) => {
               const top = g.topClass;
@@ -1625,6 +1647,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
 
           </div>
+          </>
+          )}
         </div>
       )}
 
