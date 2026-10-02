@@ -68,6 +68,7 @@ export interface WeekInfo {
   isLocked?: boolean; // Khóa toàn bộ (cả thi đua dưới cờ và tự học)
   isFlagLocked?: boolean; // Khóa điểm thi đua dưới cờ
   isSelfStudyLocked?: boolean; // Khóa điểm thi đua tự học
+  isSelfStudyDisabled?: boolean; // Tắt chấm điểm thi đua tự học của tuần (không tính thi đua và không hiện trong thống kê)
 }
 
 export function isWeekFlagLocked(week?: WeekInfo | null): boolean {
@@ -85,6 +86,11 @@ export function isWeekSelfStudyLocked(week?: WeekInfo | null): boolean {
 export function isWeekBothLocked(week?: WeekInfo | null): boolean {
   if (!week) return false;
   return isWeekFlagLocked(week) && isWeekSelfStudyLocked(week);
+}
+
+export function isWeekSelfStudyDisabled(week?: WeekInfo | null): boolean {
+  if (!week) return false;
+  return week.isSelfStudyDisabled === true;
 }
 
 export interface ClassWeeklySummary {

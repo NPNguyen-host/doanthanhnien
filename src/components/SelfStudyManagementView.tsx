@@ -39,6 +39,9 @@ import {
   Flag,
   Trophy,
   Upload,
+  Power,
+  PowerOff,
+  Ban,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import html2pdf from 'html2pdf.js';
@@ -53,8 +56,9 @@ import {
   SelfStudyConfig,
   UserSession,
   isWeekSelfStudyLocked,
+  isWeekSelfStudyDisabled,
 } from '../types';
-import { apiSaveSelfStudyScore } from '../services/api';
+import { apiSaveSelfStudyScore, apiSaveWeek } from '../services/api';
 import {
   isGoogleSheetsConnected,
   syncStoreToGoogleSheetsImmediately,
@@ -229,6 +233,70 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
   const isSelfStudyLocked = isWeekSelfStudyLocked(currentWeekInfo);
   const isWeekLocked = isSelfStudyLocked;
+  const isSelfStudyDisabled = isWeekSelfStudyDisabled(
+    weeks.find((w) => w.weekNumber === selectedWeek) || currentWeekInfo
+  );
+
+  const [isTogglingSelfStudyDisabled, setIsTogglingSelfStudyDisabled] = useState(false);
+
+  const handleToggleSelfStudyDisabled = async () => {
+    const isUserAdmin = Boolean(isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin'));
+    if (!token || !user || !isUserAdmin) {
+      showToast('error', 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền tắt/bật chấm điểm thi đua tự học của tuần!');
+      return;
+    }
+
+    const matchedWeek = weeks.find((w) => w.weekNumber === selectedWeek) || currentWeekInfo;
+    const currentDisabled = isWeekSelfStudyDisabled(matchedWeek);
+    const targetState = !currentDisabled;
+
+    const confirmMsg = targetState
+      ? `Bạn có chắc chắn muốn TẮT chấm điểm thi đua tự học Tuần ${selectedWeek}?\n\nKhi tắt:\n• Tuần này sẽ KHÔNG tính điểm thi đua tự học.\n• Tuần này sẽ KHÔNG hiển thị trong BẢNG THỐNG KÊ KẾT QUẢ TỰ HỌC (Học kì I, Học kì II và Cả năm).`
+      : `Bạn có chắc chắn muốn BẬT LẠI chấm điểm thi đua tự học Tuần ${selectedWeek}?`;
+
+    if (!window.confirm(confirmMsg)) {
+      return;
+    }
+
+    setIsTogglingSelfStudyDisabled(true);
+    try {
+      const targetWeek: WeekInfo =
+        matchedWeek && matchedWeek.weekNumber === selectedWeek
+          ? { ...matchedWeek, isSelfStudyDisabled: targetState }
+          : {
+              weekNumber: selectedWeek,
+              startDate: matchedWeek?.startDate || '',
+              endDate: matchedWeek?.endDate || '',
+              reportDate: matchedWeek?.reportDate || '',
+              dutyClasses: matchedWeek?.dutyClasses || [],
+              dutyTeachers: matchedWeek?.dutyTeachers || [],
+              deputyHead: matchedWeek?.deputyHead || 'Phó Trưởng ban BQL Nề Nếp',
+              unionSecretary: matchedWeek?.unionSecretary || 'Phan Hữu Hạnh',
+              isLocked: matchedWeek?.isLocked || false,
+              isFlagLocked: matchedWeek?.isFlagLocked || false,
+              isSelfStudyLocked: matchedWeek?.isSelfStudyLocked || false,
+              isSelfStudyDisabled: targetState,
+            };
+
+      const updatedStore = await apiSaveWeek(targetWeek, token);
+      if (onRefreshData) {
+        onRefreshData(updatedStore);
+      }
+      if (isGoogleSheetsConnected()) {
+        syncStoreToGoogleSheetsImmediately(updatedStore, 'week-toggle-selfstudy').catch(() => {});
+      }
+      showToast(
+        'success',
+        targetState
+          ? `Đã tắt tính điểm thi đua tự học Tuần ${selectedWeek}. Tuần này không tính thi đua và ẩn khỏi bảng thống kê.`
+          : `Đã bật lại tính điểm thi đua tự học Tuần ${selectedWeek}.`
+      );
+    } catch (err: any) {
+      showToast('error', err?.message || 'Không thể cập nhật trạng thái tuần');
+    } finally {
+      setIsTogglingSelfStudyDisabled(false);
+    }
+  };
 
   // Phân quyền xem kết quả thi đua tự học (activeTab === 'weekly'):
   // 1. Khi tuần đã khóa điểm: Khách và tất cả mọi người đều xem được.
@@ -545,11 +613,14 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
     return [];
   }, [activeTab]);
 
-  // Active weeks that actually have recorded data or configured weeks
+  // Active weeks that actually have recorded data or configured weeks (excluding weeks where self-study is turned off)
   const activeWeeks = useMemo(() => {
     if (activeTab === 'weekly') return [];
-    const validWeekNumbers = new Set(weeks.map((wk) => wk.weekNumber));
+    const enabledWeeks = weeks.filter((wk) => !isWeekSelfStudyDisabled(wk));
+    const validWeekNumbers = new Set(enabledWeeks.map((wk) => wk.weekNumber));
     const hasScoresInWeek = (w: number) => {
+      const wkObj = weeks.find((wk) => wk.weekNumber === w);
+      if (isWeekSelfStudyDisabled(wkObj)) return false;
       return selfStudyScores.some(
         (s) => s.week === w && ((s.sessions && s.sessions.length > 0) || (s.score !== undefined && s.score > 0))
       );
@@ -755,6 +826,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
   // Helper to determine flag recipients in a grade for currentWeekScores
   // Rule: Nếu chỉ có 1 lớp hạng 1 duy nhất trong khối -> Tự động nhận cờ. Nếu có nhiều lớp đồng hạng 1 -> Chỉ lớp admin chọn (hasFlag === true) mới nhận cờ.
   const getWeeklyFlagged = (grade: number) => {
+    if (isSelfStudyDisabled) return [];
     const gradeItems = currentWeekScores.filter((s) => s.grade === grade);
     const rank1Items = gradeItems.filter((s) => s.gradeRank === 1);
     if (rank1Items.length === 1) {
@@ -765,6 +837,9 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
   // WEEKLY TOP CARDS (For Part 1: Selected Week)
   const weeklyTopK10 = useMemo(() => {
+    if (isSelfStudyDisabled) {
+      return { className: 'Tuần không tính thi đua', score: 0, hasFlag: false };
+    }
     const k10s = currentWeekScores.filter((s) => s.grade === 10 && s.avgScore > 0);
     if (k10s.length === 0) return { className: '—', score: 0, hasFlag: false };
     const rank1List = k10s.filter((s) => s.gradeRank === 1);
@@ -784,9 +859,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
       score: rank1List[0]?.avgScore ?? 0,
       hasFlag: false,
     };
-  }, [currentWeekScores]);
+  }, [currentWeekScores, isSelfStudyDisabled]);
 
   const weeklyTopK11 = useMemo(() => {
+    if (isSelfStudyDisabled) {
+      return { className: 'Tuần không tính thi đua', score: 0, hasFlag: false };
+    }
     const k11s = currentWeekScores.filter((s) => s.grade === 11 && s.avgScore > 0);
     if (k11s.length === 0) return { className: '—', score: 0, hasFlag: false };
     const rank1List = k11s.filter((s) => s.gradeRank === 1);
@@ -806,9 +884,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
       score: rank1List[0]?.avgScore ?? 0,
       hasFlag: false,
     };
-  }, [currentWeekScores]);
+  }, [currentWeekScores, isSelfStudyDisabled]);
 
   const weeklyTopK12 = useMemo(() => {
+    if (isSelfStudyDisabled) {
+      return { className: 'Tuần không tính thi đua', score: 0, hasFlag: false };
+    }
     const k12s = currentWeekScores.filter((s) => s.grade === 12 && s.avgScore > 0);
     if (k12s.length === 0) return { className: '—', score: 0, hasFlag: false };
     const rank1List = k12s.filter((s) => s.gradeRank === 1);
@@ -828,12 +909,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
       score: rank1List[0]?.avgScore ?? 0,
       hasFlag: false,
     };
-  }, [currentWeekScores]);
+  }, [currentWeekScores, isSelfStudyDisabled]);
 
   // Classes that received flag in current selected week
-  const weeklyFlaggedK10 = useMemo(() => getWeeklyFlagged(10), [currentWeekScores]);
-  const weeklyFlaggedK11 = useMemo(() => getWeeklyFlagged(11), [currentWeekScores]);
-  const weeklyFlaggedK12 = useMemo(() => getWeeklyFlagged(12), [currentWeekScores]);
+  const weeklyFlaggedK10 = useMemo(() => getWeeklyFlagged(10), [currentWeekScores, isSelfStudyDisabled]);
+  const weeklyFlaggedK11 = useMemo(() => getWeeklyFlagged(11), [currentWeekScores, isSelfStudyDisabled]);
+  const weeklyFlaggedK12 = useMemo(() => getWeeklyFlagged(12), [currentWeekScores, isSelfStudyDisabled]);
 
   // FLAG RECIPIENTS PER WEEK (For Part 2: Official table and notes)
   // Rule: Nếu tuần w chỉ có 1 lớp hạng 1 duy nhất trong khối -> Tự động nhận cờ.
@@ -1665,7 +1746,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 <h2 className="text-lg sm:text-xl font-black text-slate-900 uppercase tracking-tight">
                   BẢNG KẾT QUẢ THI ĐUA TỰ HỌC - TUẦN {selectedWeek}
                 </h2>
-                {isSelfStudyLocked ? (
+                {isSelfStudyDisabled ? (
+                  <span className="text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
+                    <PowerOff className="w-3 h-3 text-rose-700" />
+                    <span>Đã tắt thi đua tự học</span>
+                  </span>
+                ) : isSelfStudyLocked ? (
                   <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>Đã khóa điểm</span>
@@ -1703,7 +1789,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                       setIsExcelImporterOpen(true);
                     }}
                     disabled={!canImportExcel}
-                    className={`px-3 py-2 rounded-xl text-xs font-bold shadow-2xs flex items-center gap-1.5 transition-all ${
+                    className={`w-9 h-9 rounded-xl shadow-2xs flex items-center justify-center transition-all ${
                       !canImportExcel
                         ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
                         : 'bg-[#00529C] hover:bg-[#003d75] text-white cursor-pointer active:scale-95'
@@ -1716,8 +1802,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                         : 'Nhập điểm thi đua tự học từ file Excel'
                     }
                   >
-                    <Upload className={`w-3.5 h-3.5 ${!canImportExcel ? 'text-slate-400' : 'text-white'}`} />
-                    <span>Nhập điểm từ Excel</span>
+                    <Upload className={`w-4 h-4 ${!canImportExcel ? 'text-slate-400' : 'text-white'}`} />
                   </button>
                 );
               })()}
@@ -1725,22 +1810,58 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 type="button"
                 onClick={handleExportExcel}
                 disabled={!canViewSelfStudyWeekly}
-                className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+                className="w-9 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white shadow-2xs flex items-center justify-center cursor-pointer transition-all active:scale-95"
                 title={!canViewSelfStudyWeekly ? 'Cần đăng nhập hoặc chờ khóa điểm' : !isSelfStudyLocked ? 'Xuất file Excel kết quả tự học (Xem trước)' : 'Xuất file Excel kết quả tự học tuần'}
               >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Xuất Excel</span>
+                <FileSpreadsheet className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={handleExportPDF}
                 disabled={!canViewSelfStudyWeekly || isExportingPDF}
-                className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-xs font-bold shadow-2xs flex items-center gap-1.5 cursor-pointer transition-all active:scale-95"
+                className="w-9 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white shadow-2xs flex items-center justify-center cursor-pointer transition-all active:scale-95"
                 title={!canViewSelfStudyWeekly ? 'Cần đăng nhập hoặc chờ khóa điểm' : !isSelfStudyLocked ? 'Tải file PDF (Xem trước)' : 'Tải về file PDF chuẩn A4 giấy ngang'}
               >
-                {isExportingPDF ? <Loader2 className="w-3.5 h-3.5 animate-spin text-white" /> : <Download className="w-3.5 h-3.5 text-white" />}
-                <span>Tải về PDF</span>
+                {isExportingPDF ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : <Download className="w-4 h-4 text-white" />}
               </button>
+
+              {/* Bổ sung nút tắt/bật chấm điểm thi đua tự học của tuần kế nút tải về */}
+              {(() => {
+                const isUserAdmin = Boolean(isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin'));
+                const canToggle = Boolean(token && user && isUserAdmin);
+
+                return (
+                  <button
+                    type="button"
+                    onClick={handleToggleSelfStudyDisabled}
+                    disabled={!canToggle || isTogglingSelfStudyDisabled}
+                    className={`w-9 h-9 rounded-xl shadow-2xs flex items-center justify-center transition-all ${
+                      !canToggle
+                        ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
+                        : isSelfStudyDisabled
+                        ? 'bg-amber-600 hover:bg-amber-700 text-white cursor-pointer active:scale-95 ring-2 ring-amber-300'
+                        : 'bg-rose-700 hover:bg-rose-800 text-white cursor-pointer active:scale-95'
+                    }`}
+                    title={
+                      !token
+                        ? 'Cần đăng nhập tài khoản Quản trị viên để tắt/bật tính điểm thi đua tự học của tuần'
+                        : !isUserAdmin
+                        ? 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền tắt/bật tính điểm thi đua tự học của tuần'
+                        : isSelfStudyDisabled
+                        ? `Bấm để BẬT LẠI tính điểm thi đua tự học Tuần ${selectedWeek}`
+                        : `Bấm để TẮT tính điểm thi đua tự học Tuần ${selectedWeek} (khi tắt sẽ không tính đua và không hiện trong Bảng thống kê)`
+                    }
+                  >
+                    {isTogglingSelfStudyDisabled ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
+                    ) : isSelfStudyDisabled ? (
+                      <Power className="w-4 h-4 text-white" />
+                    ) : (
+                      <PowerOff className="w-4 h-4 text-white" />
+                    )}
+                  </button>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -1772,8 +1893,22 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
             </div>
           ) : (
           <div className="space-y-4">
-            {/* Internal preview notification when week is not locked */}
-            {!isSelfStudyLocked && (
+            {/* Banner when week is disabled from self study competition */}
+            {isSelfStudyDisabled ? (
+              <div className="bg-rose-50 border border-rose-200 text-rose-950 p-3.5 sm:p-4 rounded-2xl flex items-start sm:items-center gap-3 shadow-2xs mb-2">
+                <div className="w-8 h-8 rounded-xl bg-rose-200 text-rose-900 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 sm:mt-0">
+                  <PowerOff className="w-4 h-4 text-rose-700" />
+                </div>
+                <div className="text-xs">
+                  <div className="font-black text-rose-950 flex items-center gap-1.5">
+                    <span>TUẦN {selectedWeek} ĐÃ ĐƯỢC TẮT CHẤM ĐIỂM THI ĐUA TỰ HỌC</span>
+                  </div>
+                  <p className="text-rose-800 font-medium mt-0.5 leading-relaxed">
+                    Tuần này đã được cài đặt <strong>không tính thi đua tự học</strong> và <strong>không hiển thị trong BẢNG THỐNG KÊ KẾT QUẢ TỰ HỌC</strong> (Học kì I, Học kì II và Cả năm). Quản trị viên có thể bấm nút <strong>"Bật chấm điểm tự học"</strong> ở phía trên để kích hoạt lại bất kỳ lúc nào.
+                  </p>
+                </div>
+              </div>
+            ) : !isSelfStudyLocked ? (
               <div className="bg-amber-50 border border-amber-200 text-amber-950 p-3.5 sm:p-4 rounded-2xl flex items-start sm:items-center gap-3 shadow-2xs mb-2">
                 <div className="w-8 h-8 rounded-xl bg-amber-200 text-amber-900 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 sm:mt-0">
                   <Eye className="w-4 h-4" />
@@ -1787,7 +1922,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                   </p>
                 </div>
               </div>
-            )}
+            ) : null}
 
             {/* 3 Lead Grade Boxes (Moved to Part 1 as requested) */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
@@ -1796,14 +1931,22 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                   <div className="text-[11px] font-black text-blue-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 10</div>
                   <div className="text-xl font-black text-[#00529C] mt-1">{weeklyTopK10.className}</div>
                   <div className="text-xs text-blue-800 font-semibold mt-0.5 flex items-center gap-1.5">
-                    <span>ĐTB: <strong>{weeklyTopK10.score.toFixed(2)}</strong> đ</span>
-                    {weeklyTopK10.hasFlag && (
-                      <span
-                        className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
-                        title="Nhận cờ thi đua"
-                      >
-                        <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                    {isSelfStudyDisabled ? (
+                      <span className="text-rose-700 font-bold bg-white/70 px-2 py-0.5 rounded-md border border-rose-200 text-[11px]">
+                        Không tính thi đua tuần này
                       </span>
+                    ) : (
+                      <>
+                        <span>ĐTB: <strong>{weeklyTopK10.score.toFixed(2)}</strong> đ</span>
+                        {weeklyTopK10.hasFlag && (
+                          <span
+                            className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
+                            title="Nhận cờ thi đua"
+                          >
+                            <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -1817,14 +1960,22 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                   <div className="text-[11px] font-black text-indigo-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 11</div>
                   <div className="text-xl font-black text-indigo-900 mt-1">{weeklyTopK11.className}</div>
                   <div className="text-xs text-indigo-800 font-semibold mt-0.5 flex items-center gap-1.5">
-                    <span>ĐTB: <strong>{weeklyTopK11.score.toFixed(2)}</strong> đ</span>
-                    {weeklyTopK11.hasFlag && (
-                      <span
-                        className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
-                        title="Nhận cờ thi đua"
-                      >
-                        <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                    {isSelfStudyDisabled ? (
+                      <span className="text-rose-700 font-bold bg-white/70 px-2 py-0.5 rounded-md border border-rose-200 text-[11px]">
+                        Không tính thi đua tuần này
                       </span>
+                    ) : (
+                      <>
+                        <span>ĐTB: <strong>{weeklyTopK11.score.toFixed(2)}</strong> đ</span>
+                        {weeklyTopK11.hasFlag && (
+                          <span
+                            className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
+                            title="Nhận cờ thi đua"
+                          >
+                            <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -1838,14 +1989,22 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                   <div className="text-[11px] font-black text-purple-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 12</div>
                   <div className="text-xl font-black text-purple-900 mt-1">{weeklyTopK12.className}</div>
                   <div className="text-xs text-purple-800 font-semibold mt-0.5 flex items-center gap-1.5">
-                    <span>ĐTB: <strong>{weeklyTopK12.score.toFixed(2)}</strong> đ</span>
-                    {weeklyTopK12.hasFlag && (
-                      <span
-                        className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
-                        title="Nhận cờ thi đua"
-                      >
-                        <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                    {isSelfStudyDisabled ? (
+                      <span className="text-rose-700 font-bold bg-white/70 px-2 py-0.5 rounded-md border border-rose-200 text-[11px]">
+                        Không tính thi đua tuần này
                       </span>
+                    ) : (
+                      <>
+                        <span>ĐTB: <strong>{weeklyTopK12.score.toFixed(2)}</strong> đ</span>
+                        {weeklyTopK12.hasFlag && (
+                          <span
+                            className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
+                            title="Nhận cờ thi đua"
+                          >
+                            <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                          </span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
@@ -1901,7 +2060,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                       const rank1InGrade = currentWeekScores.filter((s) => s.grade === item.grade && s.gradeRank === 1);
                       const hasTieInGrade = rank1InGrade.length > 1;
                       // Flag winner rule: single rank 1 gets it automatically, otherwise must be selected by admin (hasFlag = true)
-                      const isFlagWinner = isTop1 && (!hasTieInGrade || item.hasFlag);
+                      const isFlagWinner = !isSelfStudyDisabled && isTop1 && (!hasTieInGrade || item.hasFlag);
 
                       return (
                         <tr
@@ -1989,7 +2148,9 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
                           {/* HẠNG KHỐI */}
                           <td className="py-3 px-2 sm:px-3 text-center">
-                            {isTop1 ? (
+                            {isSelfStudyDisabled ? (
+                              <span className="text-[11px] text-slate-400 font-medium italic" title="Tuần không tính thi đua">—</span>
+                            ) : isTop1 ? (
                               <span className="inline-flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-amber-400 text-white font-black text-xs shadow-xs">
                                 1
                               </span>
@@ -2018,11 +2179,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                               </button>
 
                               {/* Flag Award Action / Badge:
+                                  - Khi tuần bị tắt thi đua: Không trao cờ.
                                   - Nếu chỉ có 1 lớp hạng 1 duy nhất trong khối: Tự động nhận cờ, KHÔNG hiện nút chọn.
                                   - Nếu có nhiều lớp đồng hạng 1: Hiện nút "Chọn nhận cờ" cho Admin chọn.
                                   - Lớp hạng > 1: Không hiện nút cờ.
                               */}
-                              {isTop1 && (
+                              {!isSelfStudyDisabled && isTop1 && (
                                 !hasTieInGrade ? (
                                   <span
                                     className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-rose-600 text-white flex items-center justify-center shadow-2xs"

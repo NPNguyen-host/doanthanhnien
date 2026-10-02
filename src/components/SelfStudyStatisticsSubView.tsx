@@ -21,6 +21,7 @@ import {
   TeacherGradingEvaluation,
   WeekInfo,
   SchoolInfo,
+  isWeekSelfStudyDisabled,
 } from '../types';
 
 interface SelfStudyStatisticsSubViewProps {
@@ -143,10 +144,13 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
     return [];
   }, [activeTab]);
 
-  // Active weeks that actually have recorded data
+  // Active weeks that actually have recorded data (excluding disabled self-study weeks)
   const activeWeeks = useMemo(() => {
-    const validWeekNumbers = new Set(weeks.map((wk) => wk.weekNumber));
+    const enabledWeeks = weeks.filter((wk) => !isWeekSelfStudyDisabled(wk));
+    const validWeekNumbers = new Set(enabledWeeks.map((wk) => wk.weekNumber));
     const hasScoresInWeek = (w: number) => {
+      const wkObj = weeks.find((wk) => wk.weekNumber === w);
+      if (isWeekSelfStudyDisabled(wkObj)) return false;
       return selfStudyScores.some(
         (s) => s.week === w && ((s.sessions && s.sessions.length > 0) || (s.score !== undefined && s.score > 0))
       );
@@ -154,10 +158,13 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
     return weeksRange.filter((w) => validWeekNumbers.has(w) && (hasScoresInWeek(w) || validWeekNumbers.has(w)));
   }, [weeksRange, selfStudyScores, weeks]);
 
-  // Active weeks for HK1 and HK2
+  // Active weeks for HK1 and HK2 (excluding disabled self-study weeks)
   const activeWeeksHK1 = useMemo(() => {
-    const validWeekNumbers = new Set(weeks.map((wk) => wk.weekNumber));
+    const enabledWeeks = weeks.filter((wk) => !isWeekSelfStudyDisabled(wk));
+    const validWeekNumbers = new Set(enabledWeeks.map((wk) => wk.weekNumber));
     const hasScoresInWeek = (w: number) => {
+      const wkObj = weeks.find((wk) => wk.weekNumber === w);
+      if (isWeekSelfStudyDisabled(wkObj)) return false;
       return selfStudyScores.some(
         (s) => s.week === w && ((s.sessions && s.sessions.length > 0) || (s.score !== undefined && s.score > 0))
       );
@@ -170,8 +177,11 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
   }, [selfStudyScores, weeks]);
 
   const activeWeeksHK2 = useMemo(() => {
-    const validWeekNumbers = new Set(weeks.map((wk) => wk.weekNumber));
+    const enabledWeeks = weeks.filter((wk) => !isWeekSelfStudyDisabled(wk));
+    const validWeekNumbers = new Set(enabledWeeks.map((wk) => wk.weekNumber));
     const hasScoresInWeek = (w: number) => {
+      const wkObj = weeks.find((wk) => wk.weekNumber === w);
+      if (isWeekSelfStudyDisabled(wkObj)) return false;
       return selfStudyScores.some(
         (s) => s.week === w && ((s.sessions && s.sessions.length > 0) || (s.score !== undefined && s.score > 0))
       );

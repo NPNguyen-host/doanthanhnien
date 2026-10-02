@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Plus, Lock, Unlock, CheckCircle2, AlertCircle, Trash2, Calendar, Flag, BookOpen, ShieldCheck } from 'lucide-react';
-import { WeekInfo, ClassItem, isWeekFlagLocked, isWeekSelfStudyLocked, isWeekBothLocked } from '../../types';
+import { Plus, Lock, Unlock, CheckCircle2, AlertCircle, Trash2, Calendar, Flag, BookOpen, ShieldCheck, PowerOff, Power } from 'lucide-react';
+import { WeekInfo, ClassItem, isWeekFlagLocked, isWeekSelfStudyLocked, isWeekBothLocked, isWeekSelfStudyDisabled } from '../../types';
 import { apiSaveWeek, apiDeleteWeek } from '../../services/api';
 
 interface AdminWeekManagerProps {
@@ -137,6 +137,25 @@ export const AdminWeekManager: React.FC<AdminWeekManagerProps> = ({
       });
     } catch (err: any) {
       setMsg({ type: 'error', text: err.message || 'Không thể thay đổi trạng thái khóa điểm tự học' });
+    }
+  };
+
+  const toggleSelfStudyDisabled = async (w: WeekInfo) => {
+    try {
+      const currentDisabled = isWeekSelfStudyDisabled(w);
+      const newDisabled = !currentDisabled;
+      const updatedWeek: WeekInfo = {
+        ...w,
+        isSelfStudyDisabled: newDisabled,
+      };
+      const updated = await apiSaveWeek(updatedWeek, token);
+      onRefreshData(updated);
+      setMsg({
+        type: 'success',
+        text: `Đã ${newDisabled ? 'tắt' : 'bật lại'} tính điểm thi đua Tự Học Tuần ${w.weekNumber}!`,
+      });
+    } catch (err: any) {
+      setMsg({ type: 'error', text: err.message || 'Không thể thay đổi trạng thái tự học của tuần' });
     }
   };
 
@@ -412,7 +431,7 @@ export const AdminWeekManager: React.FC<AdminWeekManagerProps> = ({
 
                       {/* Cột Khóa Điểm Tự Học */}
                       <td className="py-3.5 px-4 text-center">
-                        <div className="inline-flex flex-col items-center gap-1">
+                        <div className="inline-flex flex-col items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => toggleSelfStudyLock(w)}
@@ -425,6 +444,29 @@ export const AdminWeekManager: React.FC<AdminWeekManagerProps> = ({
                           >
                             {selfStudyLocked ? <Lock className="w-3.5 h-3.5 text-indigo-600" /> : <Unlock className="w-3.5 h-3.5 text-emerald-600" />}
                             <span>{selfStudyLocked ? 'Đã khoá' : 'Đang mở'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleSelfStudyDisabled(w)}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer transition-all border ${
+                              w.isSelfStudyDisabled
+                                ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                            title={w.isSelfStudyDisabled ? 'Bấm để Bật lại thi đua tự học của tuần' : 'Bấm để Tắt tính điểm thi đua tự học của tuần'}
+                          >
+                            {w.isSelfStudyDisabled ? (
+                              <>
+                                <PowerOff className="w-3 h-3 text-rose-600" />
+                                <span>Đã tắt thi đua</span>
+                              </>
+                            ) : (
+                              <>
+                                <Power className="w-3 h-3 text-slate-500" />
+                                <span>Bật thi đua</span>
+                              </>
+                            )}
                           </button>
                         </div>
                       </td>
