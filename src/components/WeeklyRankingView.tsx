@@ -520,11 +520,6 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
               >
                 <GraduationCap className={`w-4 h-4 ${effectiveSubTab === 'self-study' ? 'text-emerald-300' : 'text-emerald-600'}`} />
                 <span>Thi đua tự học</span>
-                {isSelfStudyWeekDisabled && (
-                  <span className="text-[10px] bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded-full font-bold ml-1 border border-rose-200">
-                    Đã tắt
-                  </span>
-                )}
               </button>
             </div>
 
@@ -802,7 +797,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                   Tuần này không tính thi đua tự học
                 </h3>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Điểm thi đua tự học của <strong>Tuần {weekInfo?.weekNumber || 1}</strong> đã được cài đặt <strong>tắt chấm điểm thi đua</strong> trong Bảng kết quả tự học. Kết quả tự học của tuần này không áp dụng xếp hạng và không trao cờ luân lưu.
+                  Kết quả tự học của tuần này không áp dụng xếp hạng và không trao cờ luân lưu.
                 </p>
               </div>
             </div>

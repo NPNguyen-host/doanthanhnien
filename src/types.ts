@@ -57,6 +57,7 @@ export interface SDBScore {
 }
 
 export interface WeekInfo {
+  id?: string;
   weekNumber: number;
   startDate: string; // e.g. "17/04/2026"
   endDate: string; // e.g. "23/04/2026"

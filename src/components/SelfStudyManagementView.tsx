@@ -237,10 +237,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
     weeks.find((w) => w.weekNumber === selectedWeek) || currentWeekInfo
   );
 
+  const isUserAdmin = Boolean(isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin'));
+  const canToggleSelfStudy = Boolean(token && user && isUserAdmin);
+
   const [isTogglingSelfStudyDisabled, setIsTogglingSelfStudyDisabled] = useState(false);
 
   const handleToggleSelfStudyDisabled = async () => {
-    const isUserAdmin = Boolean(isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin'));
     if (!token || !user || !isUserAdmin) {
       showToast('error', 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền tắt/bật chấm điểm thi đua tự học của tuần!');
       return;
@@ -1749,7 +1751,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 {isSelfStudyDisabled ? (
                   <span className="text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
                     <PowerOff className="w-3 h-3 text-rose-700" />
-                    <span>Đã tắt thi đua tự học</span>
+                    <span>Đã tắt</span>
                   </span>
                 ) : isSelfStudyLocked ? (
                   <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full flex items-center gap-1">
@@ -1809,18 +1811,18 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
               <button
                 type="button"
                 onClick={handleExportExcel}
-                disabled={!canViewSelfStudyWeekly}
+                disabled={!canViewSelfStudyWeekly || isSelfStudyDisabled}
                 className="w-9 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white shadow-2xs flex items-center justify-center cursor-pointer transition-all active:scale-95"
-                title={!canViewSelfStudyWeekly ? 'Cần đăng nhập hoặc chờ khóa điểm' : !isSelfStudyLocked ? 'Xuất file Excel kết quả tự học (Xem trước)' : 'Xuất file Excel kết quả tự học tuần'}
+                title={isSelfStudyDisabled ? `Tuần ${selectedWeek} đã tắt tính điểm thi đua tự học` : !canViewSelfStudyWeekly ? 'Cần đăng nhập hoặc chờ khóa điểm' : !isSelfStudyLocked ? 'Xuất file Excel kết quả tự học (Xem trước)' : 'Xuất file Excel kết quả tự học tuần'}
               >
                 <FileSpreadsheet className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={handleExportPDF}
-                disabled={!canViewSelfStudyWeekly || isExportingPDF}
+                disabled={!canViewSelfStudyWeekly || isExportingPDF || isSelfStudyDisabled}
                 className="w-9 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white shadow-2xs flex items-center justify-center cursor-pointer transition-all active:scale-95"
-                title={!canViewSelfStudyWeekly ? 'Cần đăng nhập hoặc chờ khóa điểm' : !isSelfStudyLocked ? 'Tải file PDF (Xem trước)' : 'Tải về file PDF chuẩn A4 giấy ngang'}
+                title={isSelfStudyDisabled ? `Tuần ${selectedWeek} đã tắt tính điểm thi đua tự học` : !canViewSelfStudyWeekly ? 'Cần đăng nhập hoặc chờ khóa điểm' : !isSelfStudyLocked ? 'Tải file PDF (Xem trước)' : 'Tải về file PDF chuẩn A4 giấy ngang'}
               >
                 {isExportingPDF ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : <Download className="w-4 h-4 text-white" />}
               </button>
@@ -1891,24 +1893,40 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 </div>
               </div>
             </div>
+          ) : isSelfStudyDisabled ? (
+            <div className="py-12 sm:py-16 text-center space-y-4 max-w-lg mx-auto">
+              <div className="w-16 h-16 rounded-3xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto shadow-xs">
+                <PowerOff className="w-8 h-8 text-rose-600" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-lg font-black text-slate-900 uppercase">
+                  Tuần {selectedWeek} không tính điểm
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                  Các kết quả xếp hạng, điểm số và nhận xét của tuần này không hiển thị.
+                </p>
+                {canToggleSelfStudy && (
+                  <div className="pt-3">
+                    <button
+                      type="button"
+                      onClick={handleToggleSelfStudyDisabled}
+                      disabled={isTogglingSelfStudyDisabled}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00529C] hover:bg-[#003d75] text-white text-xs font-bold transition-all shadow-xs cursor-pointer active:scale-95"
+                    >
+                      {isTogglingSelfStudyDisabled ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-white" />
+                      ) : (
+                        <Power className="w-4 h-4 text-emerald-400" />
+                      )}
+                      <span>Bật chấm điểm Tuần {selectedWeek}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
           ) : (
           <div className="space-y-4">
-            {/* Banner when week is disabled from self study competition */}
-            {isSelfStudyDisabled ? (
-              <div className="bg-rose-50 border border-rose-200 text-rose-950 p-3.5 sm:p-4 rounded-2xl flex items-start sm:items-center gap-3 shadow-2xs mb-2">
-                <div className="w-8 h-8 rounded-xl bg-rose-200 text-rose-900 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 sm:mt-0">
-                  <PowerOff className="w-4 h-4 text-rose-700" />
-                </div>
-                <div className="text-xs">
-                  <div className="font-black text-rose-950 flex items-center gap-1.5">
-                    <span>TUẦN {selectedWeek} ĐÃ ĐƯỢC TẮT CHẤM ĐIỂM THI ĐUA TỰ HỌC</span>
-                  </div>
-                  <p className="text-rose-800 font-medium mt-0.5 leading-relaxed">
-                    Tuần này đã được cài đặt <strong>không tính thi đua tự học</strong> và <strong>không hiển thị trong BẢNG THỐNG KÊ KẾT QUẢ TỰ HỌC</strong> (Học kì I, Học kì II và Cả năm). Quản trị viên có thể bấm nút <strong>"Bật chấm điểm tự học"</strong> ở phía trên để kích hoạt lại bất kỳ lúc nào.
-                  </p>
-                </div>
-              </div>
-            ) : !isSelfStudyLocked ? (
+            {!isSelfStudyLocked ? (
               <div className="bg-amber-50 border border-amber-200 text-amber-950 p-3.5 sm:p-4 rounded-2xl flex items-start sm:items-center gap-3 shadow-2xs mb-2">
                 <div className="w-8 h-8 rounded-xl bg-amber-200 text-amber-900 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 sm:mt-0">
                   <Eye className="w-4 h-4" />

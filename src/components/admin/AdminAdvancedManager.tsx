@@ -130,7 +130,7 @@ export const AdminAdvancedManager: React.FC<AdminAdvancedManagerProps> = ({
         const text = evt.target?.result as string;
         const parsed = JSON.parse(text);
 
-        if (!parsed || typeof parsed !== 'object' || (!parsed.classes && !parsed.infractions)) {
+        if (!parsed || typeof parsed !== 'object' || (!parsed.classes && !parsed.infractions && !parsed.weeks)) {
           throw new Error('File JSON không đúng cấu trúc lưu trữ dữ liệu thi đua');
         }
 
@@ -138,9 +138,13 @@ export const AdminAdvancedManager: React.FC<AdminAdvancedManagerProps> = ({
         onRefreshData(updated);
         // Tự động đồng bộ lên Supabase
         await syncStoreToGoogleSheetsSilently(updated);
+        const wCount = updated?.weeks?.length || 0;
+        const infCount = updated?.infractions?.length || 0;
+        const sdbCount = updated?.sdbScores?.length || 0;
+        const ssCount = updated?.selfStudyScores?.length || 0;
         setMsg({
           type: 'success',
-          text: 'Khôi phục thành công toàn bộ hệ thống từ file backup và tự động đồng bộ về Supabase!',
+          text: `Khôi phục thành công toàn bộ hệ thống! Đã nạp ${wCount} tuần học, ${infCount} biên bản vi phạm, ${sdbCount} điểm SĐB và ${ssCount} điểm tự học. Toàn bộ dữ liệu đã được đồng bộ an toàn!`,
         });
       } catch (err: any) {
         setMsg({

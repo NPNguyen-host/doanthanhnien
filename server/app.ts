@@ -178,16 +178,63 @@ async function deleteRecord(collection: Collection, id: string) {
   }
 }
 
+function now() { return new Date().toISOString(); }
+function makeId(prefix: string) { return `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`; }
+
+function getItemRecordId(collection: Collection, item: any, index?: number): string {
+  if (item && item.id !== undefined && item.id !== null && String(item.id).trim() !== '' && String(item.id) !== 'undefined') {
+    return String(item.id);
+  }
+  if (collection === 'weeks') {
+    const wn = item?.weekNumber ?? item?.week;
+    if (wn !== undefined && wn !== null && !isNaN(Number(wn))) {
+      return String(Number(wn));
+    }
+    return String(index !== undefined ? index + 1 : makeId('week'));
+  }
+  if (collection === 'classes') {
+    return String(item?.id || item?.name || (index !== undefined ? `cls_${index}` : makeId('class')));
+  }
+  if (collection === 'categories') {
+    return String(item?.id || item?.code || (index !== undefined ? `cat_${index}` : makeId('cat')));
+  }
+  if (collection === 'sdbScores') {
+    if (item?.week && item?.classId) return `sdb_${item.week}_${item.classId}`;
+    return String(item?.id || makeId('sdb'));
+  }
+  if (collection === 'selfStudyScores') {
+    if (item?.week && item?.classId) return `ss_${item.week}_${item.classId}`;
+    return String(item?.id || makeId('ss'));
+  }
+  if (collection === 'users') {
+    return String(item?.id || item?.username || makeId('user'));
+  }
+  return String(item?.id || makeId(collection));
+}
+
 async function replaceCollection(collection: Collection, items: any[]) {
   for (const key of Array.from(memoryRecords.keys())) {
     if (key.startsWith(`${collection}:`)) {
       memoryRecords.delete(key);
     }
   }
-  for (const item of items) {
-    memoryRecords.set(`${collection}:${item.id}`, {
+  const processedItems: any[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const item = { ...items[i] };
+    const recId = getItemRecordId(collection, item, i);
+
+    if (collection === 'weeks') {
+      const wn = Number(item.weekNumber ?? item.week ?? recId);
+      item.weekNumber = isNaN(wn) ? i + 1 : wn;
+      item.id = String(item.weekNumber);
+    } else if (!item.id || String(item.id) === 'undefined') {
+      item.id = recId;
+    }
+
+    processedItems.push(item);
+    memoryRecords.set(`${collection}:${recId}`, {
       collection,
-      id: String(item.id),
+      id: recId,
       data: item,
       updated_at: new Date().toISOString(),
     });
@@ -196,17 +243,24 @@ async function replaceCollection(collection: Collection, items: any[]) {
   if (canUseSupabase()) {
     try {
       await sb(`${COLLECTION_TABLE}?collection=eq.${encodeURIComponent(collection)}`, { method: 'DELETE' });
-      if (items.length) {
-        await sb(COLLECTION_TABLE, {
-          method: 'POST',
-          headers: { Prefer: 'return=minimal' },
-          body: JSON.stringify(items.map(item => ({
-            collection,
-            id: String(item.id),
-            data: item,
-            updated_at: new Date().toISOString(),
-          }))),
-        });
+      if (processedItems.length) {
+        const CHUNK_SIZE = 100;
+        for (let i = 0; i < processedItems.length; i += CHUNK_SIZE) {
+          const chunk = processedItems.slice(i, i + CHUNK_SIZE);
+          await sb(COLLECTION_TABLE, {
+            method: 'POST',
+            headers: { Prefer: 'return=minimal' },
+            body: JSON.stringify(chunk.map((item, idx) => {
+              const recId = getItemRecordId(collection, item, i + idx);
+              return {
+                collection,
+                id: recId,
+                data: item,
+                updated_at: new Date().toISOString(),
+              };
+            })),
+          });
+        }
       }
     } catch (err: any) {
       console.warn(`[Supabase error, continuing with in-memory]`, err?.message || err);
@@ -294,27 +348,13 @@ async function loadStore(): Promise<StoreData> {
   out.users = (out.users || []).map((u:any) => sanitizeUser(u));
   const store = { ...defaults, ...out };
 
-  // Tự động dọn dẹp các bản ghi mồ côi thuộc về các tuần đã bị xóa khỏi hệ thống
-  const validWeeks = new Set((store.weeks || []).map((w: any) => w.weekNumber));
-  const prevSdbCount = (store.sdbScores || []).length;
-  const prevInfCount = (store.infractions || []).length;
-  const prevSsCount = (store.selfStudyScores || []).length;
-  store.sdbScores = (store.sdbScores || []).filter((s: any) => validWeeks.has(s.week));
-  store.infractions = (store.infractions || []).filter((i: any) => validWeeks.has(i.week));
-  store.selfStudyScores = (store.selfStudyScores || []).filter((s: any) => validWeeks.has(s.week));
-  if (
-    store.sdbScores.length !== prevSdbCount ||
-    store.infractions.length !== prevInfCount ||
-    store.selfStudyScores.length !== prevSsCount
-  ) {
-    cleanOrphanedWeekRecords(store.weeks).catch(console.error);
+  // Sort weeks numerically so week 3, week 4 etc. are always in proper order
+  if (Array.isArray(store.weeks)) {
+    store.weeks.sort((a: any, b: any) => (Number(a.weekNumber) || 0) - (Number(b.weekNumber) || 0));
   }
 
   return store;
 }
-
-function now() { return new Date().toISOString(); }
-function makeId(prefix: string) { return `${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`; }
 
 function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -576,22 +616,86 @@ app.post('/api/advanced/clear',async(req,res)=>{
   }else return res.status(400).json({error:'Không xác định phân hệ cần xóa'});
   res.json({success:true,store:await loadStore()});
 });
-app.post('/api/advanced/restore',async(req,res)=>{const u=await requireAuth(req,res,'admin');if(!u)return;const incoming=req.body||{};for(const c of collectionKeys){
-    if(Array.isArray(incoming[c])){
-      let items=incoming[c];
-      if(c==='users'){
-        items=items.map((x:any)=>{
-          const u={...x};
-          if(!u.passwordHash && u.password){u.passwordHash=hashPassword(String(u.password));}
-          delete u.password;
-          u.mustChangePassword = u.mustChangePassword ?? true;
-          return u;
-        });
-      }
-      await replaceCollection(c,items);
+app.post('/api/advanced/restore', async (req, res) => {
+  const u = await requireAuth(req, res, 'admin');
+  if (!u) return;
+  const incoming = req.body || {};
+
+  // 1. Đảm bảo toàn bộ các tuần học được bảo toàn đầy đủ.
+  // Nếu dữ liệu vi phạm, SĐB hoặc tự học có nhắc đến tuần nào, tuần đó phải chắc chắn tồn tại!
+  let restoredWeeks: any[] = Array.isArray(incoming.weeks) ? [...incoming.weeks] : [];
+  const knownWeekNums = new Set(restoredWeeks.map((w: any) => Number(w.weekNumber ?? w.week ?? w.id)));
+
+  const allReferencedWeeks = new Set<number>();
+  (incoming.infractions || []).forEach((i: any) => { if (i?.week !== undefined && i?.week !== null) allReferencedWeeks.add(Number(i.week)); });
+  (incoming.sdbScores || []).forEach((s: any) => { if (s?.week !== undefined && s?.week !== null) allReferencedWeeks.add(Number(s.week)); });
+  (incoming.selfStudyScores || []).forEach((s: any) => { if (s?.week !== undefined && s?.week !== null) allReferencedWeeks.add(Number(s.week)); });
+
+  for (const wn of allReferencedWeeks) {
+    if (!isNaN(wn) && wn > 0 && !knownWeekNums.has(wn)) {
+      const stdWeek = INITIAL_WEEKS.find((w) => w.weekNumber === wn);
+      restoredWeeks.push(stdWeek ? { ...stdWeek, id: String(wn), weekNumber: wn } : {
+        id: String(wn),
+        weekNumber: wn,
+        startDate: '',
+        endDate: '',
+        reportDate: '',
+        dutyClasses: [],
+        dutyTeachers: [],
+        deputyHead: 'Phó Trưởng ban',
+        unionSecretary: 'Phan Hữu Hạnh',
+        isLocked: false,
+        isFlagLocked: false,
+        isSelfStudyLocked: false,
+      });
+      knownWeekNums.add(wn);
     }
   }
-  if(incoming.ruleConfig)await setConfig('ruleConfig',incoming.ruleConfig);if(incoming.selfStudyConfig)await setConfig('selfStudyConfig',incoming.selfStudyConfig);if(incoming.schoolInfo)await setConfig('schoolInfo',incoming.schoolInfo);res.json({success:true,store:await loadStore()});});
+
+  // Chuẩn hóa ID và số thứ tự tuần học
+  restoredWeeks = restoredWeeks.map((w: any, idx: number) => {
+    const wn = Number(w.weekNumber ?? w.week ?? w.id ?? (idx + 1));
+    return {
+      ...w,
+      weekNumber: isNaN(wn) ? idx + 1 : wn,
+      id: String(isNaN(wn) ? idx + 1 : wn),
+    };
+  });
+  restoredWeeks.sort((a, b) => a.weekNumber - b.weekNumber);
+  incoming.weeks = restoredWeeks;
+
+  for (const c of collectionKeys) {
+    if (Array.isArray(incoming[c])) {
+      let items = incoming[c];
+      if (c === 'users') {
+        items = items.map((x: any) => {
+          const usr = { ...x };
+          if (!usr.passwordHash && usr.password) { usr.passwordHash = hashPassword(String(usr.password)); }
+          delete usr.password;
+          usr.mustChangePassword = usr.mustChangePassword ?? true;
+          return usr;
+        });
+      }
+      await replaceCollection(c, items);
+    }
+  }
+
+  if (incoming.ruleConfig) await setConfig('ruleConfig', incoming.ruleConfig);
+  if (incoming.selfStudyConfig) await setConfig('selfStudyConfig', incoming.selfStudyConfig);
+  if (incoming.schoolInfo) await setConfig('schoolInfo', incoming.schoolInfo);
+
+  const finalStore = await loadStore();
+
+  await addAudit(finalStore, req, {
+    action: 'IMPORT',
+    actionLabel: 'Khôi phục dữ liệu từ file backup',
+    targetType: 'other',
+    targetLabel: 'Toàn bộ hệ thống',
+    details: `Đã khôi phục thành công: ${finalStore.weeks.length} tuần, ${finalStore.infractions.length} vi phạm, ${finalStore.sdbScores.length} điểm SĐB, ${finalStore.selfStudyScores.length} tự học`,
+  });
+
+  res.json({ success: true, store: finalStore });
+});
 
 // Compatibility endpoints: Google Sheets is removed. They now report Supabase status so old UI does not break.
 app.get('/api/sheets/config',async(_req,res)=>res.json({provider:'supabase',spreadsheetId:'',spreadsheetTitle:'Supabase PostgreSQL',spreadsheetUrl:'',autoSync:false,syncMode:'supabase'}));

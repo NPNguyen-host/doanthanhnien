@@ -1368,12 +1368,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <h3 className="text-xl sm:text-2xl font-black text-white tracking-tight uppercase">
                     📚 THI ĐUA TỰ HỌC TUẦN {selectedWeek}
                   </h3>
-                  {isSelfStudyWeekDisabled ? (
-                    <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 bg-rose-500 text-white shadow-2xs border border-rose-300">
-                      <PowerOff className="w-3 h-3" />
-                      <span>Đã tắt thi đua tuần này</span>
-                    </span>
-                  ) : !isSelfStudyLocked ? (
+                  {!isSelfStudyWeekDisabled && !isSelfStudyLocked ? (
                     <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full flex items-center gap-1 ${
                       canViewSelfStudyResults
                         ? 'bg-amber-300 text-amber-950 shadow-2xs'
@@ -1394,10 +1389,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <PowerOff className="w-7 h-7 text-rose-600" />
               </div>
               <h4 className="text-base sm:text-lg font-black text-slate-800 uppercase">
-                Tuần {selectedWeek} không tính điểm thi đua tự học
+                Tuần {selectedWeek} không tính điểm
               </h4>
               <p className="text-xs sm:text-sm text-slate-500 max-w-lg mx-auto leading-relaxed">
-                Tuần học này đã được Quản trị viên cài đặt <strong>tắt chấm điểm thi đua tự học</strong> trong Bảng kết quả tự học. Các kết quả xếp hạng, điểm số và biểu đồ thi đua tự học của tuần này không hiển thị.
+                Các kết quả xếp hạng, điểm số và biểu đồ thi đua tự học của tuần này không hiển thị.
               </p>
             </div>
           ) : (
