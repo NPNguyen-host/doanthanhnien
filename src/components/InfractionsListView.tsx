@@ -673,7 +673,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
           {!user ? (
             <div className="bg-white/10 px-3.5 py-2.5 rounded-2xl border border-white/20 flex items-center gap-2 text-xs">
               <Lock className="w-4 h-4 text-amber-300 shrink-0" />
-              <span className="text-blue-100 font-medium">Đăng nhập để thêm/sửa vi phạm</span>
+              <span className="text-blue-100 font-medium">Đăng nhập để thêm/sửa</span>
             </div>
           ) : !hasViphamPerm ? (
             <div className="bg-amber-500/20 px-4 py-2 rounded-2xl border border-amber-300/30 text-xs font-semibold text-amber-200">

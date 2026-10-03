@@ -404,12 +404,12 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                   isFlagLocked ? (
                     <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                       <CheckCircle2 className="w-3 h-3" />
-                      <span>Đã khóa điểm dưới cờ</span>
+                      <span>Đã khóa</span>
                     </span>
                   ) : canViewFlagResults ? (
                     <span className="text-[11px] font-bold bg-amber-300 text-amber-950 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
                       <Eye className="w-3 h-3 text-amber-900" />
-                      <span>Chưa khóa điểm (Xem trước)</span>
+                      <span>Chưa khóa (Xem trước)</span>
                     </span>
                   ) : (
                     <span className="text-[11px] font-bold bg-amber-100 text-amber-800 px-2.5 py-0.5 rounded-full flex items-center gap-1">
@@ -421,12 +421,12 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                   isSelfStudyLocked ? (
                     <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                       <CheckCircle2 className="w-3 h-3" />
-                      <span>Đã khóa điểm tự học</span>
+                      <span>Đã khóa</span>
                     </span>
                   ) : canViewSelfStudyResults ? (
                     <span className="text-[11px] font-bold bg-amber-300 text-amber-950 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
                       <Eye className="w-3 h-3 text-amber-900" />
-                      <span>Chưa khóa điểm (Xem trước)</span>
+                      <span>Chưa khóa (Xem trước)</span>
                     </span>
                   ) : (
                     <span className="text-[11px] font-bold bg-amber-100 text-amber-800 px-2.5 py-0.5 rounded-full flex items-center gap-1">
@@ -438,8 +438,8 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
                 {effectiveSubTab === 'under-flag'
-                  ? 'Bảng xếp hạng thi đua dưới cờ chia theo 2 Nhóm thi đua'
-                  : 'Bảng xếp hạng thi đua tự học chia theo khối học'}
+                  ? 'Thi đua dưới cờ chia theo 2 Nhóm thi đua'
+                  : 'Thi đua tự học chia theo khối học'}
               </p>
             </div>
           </div>

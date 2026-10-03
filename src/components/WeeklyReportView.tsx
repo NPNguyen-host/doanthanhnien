@@ -329,7 +329,7 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({ weekInfo, su
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-base font-black text-slate-900 uppercase">
-                BÁO CÁO TRỰC TUẦN {weekInfo?.weekNumber || 1}
+                BÁO CÁO TRỰC TUẦN (TUẦN {weekInfo?.weekNumber || 1})
               </h3>
               {weekInfo?.startDate && weekInfo?.endDate && (
                 <span className="text-[11px] font-bold bg-blue-100 text-[#00529C] px-2.5 py-0.5 rounded-full">
@@ -339,12 +339,12 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({ weekInfo, su
               {isFlagLocked ? (
                 <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3" />
-                  <span>Đã khóa điểm dưới cờ</span>
+                  <span>Đã khóa</span>
                 </span>
               ) : canViewFlagResults ? (
                 <span className="text-[11px] font-bold bg-amber-300 text-amber-950 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
                   <Eye className="w-3 h-3 text-amber-900" />
-                  <span>Chưa khóa điểm (Xem trước)</span>
+                  <span>Chưa khóa (Xem trước)</span>
                 </span>
               ) : (
                 <span className="text-[11px] font-bold bg-amber-100 text-amber-800 px-2.5 py-0.5 rounded-full flex items-center gap-1">

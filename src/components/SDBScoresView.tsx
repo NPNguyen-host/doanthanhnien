@@ -367,14 +367,14 @@ export const SDBScoresView: React.FC<SDBScoresViewProps> = ({
             <Layers className="w-8 h-8 text-emerald-300" />
           </div>
           <div>
-            <h2 className="text-2xl font-extrabold text-white tracking-tight uppercase">SỔ ĐIỂM SỔ ĐẦU BÀI (SĐB)</h2>
+            <h2 className="text-2xl font-extrabold text-white tracking-tight uppercase">SỔ ĐIỂM SỔ ĐẦU BÀI</h2>
             <p className="text-xs text-blue-100 mt-1">
               {hasSdbPerm ? (
                 <span>
                   Tài khoản: <strong className="text-amber-300 font-mono">{user?.fullName || user?.username}</strong> • Nhập & Quản lý điểm SĐB theo tiết
                 </span>
               ) : (
-                <span>Tra cứu chi tiết điểm sổ đầu bài của các Chi đoàn</span>
+                <span>Điểm chi tiết sổ đầu bài của các Chi đoàn</span>
               )}
             </p>
           </div>
@@ -414,7 +414,7 @@ export const SDBScoresView: React.FC<SDBScoresViewProps> = ({
           {!user ? (
             <div className="bg-white/10 px-3.5 py-2.5 rounded-2xl border border-white/20 flex items-center gap-2 text-xs">
               <Lock className="w-4 h-4 text-amber-300 shrink-0" />
-              <span className="text-blue-100 font-medium">Đăng nhập để Nhập hoặc Chỉnh sửa</span>
+              <span className="text-blue-100 font-medium">Đăng nhập để Nhập điểm hoặc Chỉnh sửa điểm</span>
             </div>
           ) : isWeekLocked ? (
             <div className="bg-rose-500/30 px-4 py-2.5 rounded-2xl border border-rose-300/40 text-xs font-bold text-rose-200 flex items-center gap-2 shrink-0">
