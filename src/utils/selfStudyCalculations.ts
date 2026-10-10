@@ -127,6 +127,23 @@ export const createDefaultSessions = (
   });
 };
 
+export function getAttendedSessionsCount(
+  scoreObj?: Partial<SelfStudyScore> | null,
+  maxPlannedSessions: number = 3
+): number {
+  if (!scoreObj) return maxPlannedSessions;
+  if (scoreObj.isExempt) return 0;
+  if (Array.isArray(scoreObj.sessions) && scoreObj.sessions.length > 0) {
+    const validSessions = scoreObj.sessions.slice(0, maxPlannedSessions);
+    const active = validSessions.filter((s) => !s.isExempt);
+    return active.length;
+  }
+  if (scoreObj.sessionsCount !== undefined) {
+    return scoreObj.sessionsCount;
+  }
+  return maxPlannedSessions;
+}
+
 export function hasScoresInWeek(
   w: number,
   selfStudyScores: SelfStudyScore[],
@@ -147,6 +164,8 @@ export interface ClassWeeklySelfStudyResult {
   hasScore: boolean;
   hasFlag: boolean;
   sessions: SelfStudySessionScore[];
+  attendedCount: number;
+  totalPlannedSessions: number;
 }
 
 export function computeClassWeeklySelfStudyResult(
@@ -159,6 +178,11 @@ export function computeClassWeeklySelfStudyResult(
   const wkObj = weeks.find((w) => w.weekNumber === weekNumber);
   const isWeekDisabled = isWeekSelfStudyDisabled(wkObj);
 
+  const group = selfStudyConfig?.groups?.find(
+    (g) => (g.grades && g.grades.includes(cls.grade)) || g.grade === cls.grade
+  );
+  const sessionsCount = group?.sessionsPerWeek ?? 3;
+
   if (isWeekDisabled) {
     return {
       avgScore: 0,
@@ -166,6 +190,8 @@ export function computeClassWeeklySelfStudyResult(
       hasScore: false,
       hasFlag: false,
       sessions: [],
+      attendedCount: 0,
+      totalPlannedSessions: 0,
     };
   }
 
@@ -179,6 +205,8 @@ export function computeClassWeeklySelfStudyResult(
       hasScore: false,
       hasFlag: false,
       sessions: [],
+      attendedCount: 0,
+      totalPlannedSessions: sessionsCount,
     };
   }
 
@@ -189,13 +217,9 @@ export function computeClassWeeklySelfStudyResult(
     sessions = createDefaultSessions(cls.grade, cls.name, selfStudyConfig);
   }
 
-  const group = selfStudyConfig?.groups?.find(
-    (g) => (g.grades && g.grades.includes(cls.grade)) || g.grade === cls.grade
-  );
-  const sessionsCount = group?.sessionsPerWeek ?? 3;
   const validSessions = sessions.slice(0, sessionsCount);
   const activeSessions = validSessions.filter((s) => !s.isExempt);
-  const isClassExempt = activeSessions.length === 0;
+  const isClassExempt = Boolean(existing?.isExempt) || activeSessions.length === 0;
 
   let avg = 0;
   if (isClassExempt) {
@@ -209,11 +233,19 @@ export function computeClassWeeklySelfStudyResult(
     avg = 100;
   }
 
+  const attendedCount = isClassExempt
+    ? 0
+    : existing && (!existing.sessions || existing.sessions.length === 0) && existing.sessionsCount !== undefined
+    ? existing.sessionsCount
+    : activeSessions.length;
+
   return {
     avgScore: isClassExempt ? 0 : avg,
     isExempt: isClassExempt,
     hasScore: true,
     hasFlag: Boolean(existing?.hasFlag),
     sessions,
+    attendedCount,
+    totalPlannedSessions: sessionsCount,
   };
 }

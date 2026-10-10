@@ -239,6 +239,7 @@ export interface SelfStudyScore {
   note?: string;
   supervisor?: string; // GV phụ trách
   hasFlag?: boolean; // Tích chọn nhận cờ thi đua tuần (admin chọn)
+  isExempt?: boolean; // Miễn thi đua tự học trong tuần
   updatedAt?: string;
 }
 

@@ -205,8 +205,15 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
         (s) => s.classId === c.id && s.week === (weekInfo?.weekNumber || 1)
       );
       const scoreVal = scoreObj?.score !== undefined ? scoreObj.score : 0;
-      const sessionsCount = scoreObj?.sessions?.length || scoreObj?.sessionsCount || 3;
-      const attendedCount = scoreObj?.sessions?.length || scoreObj?.sessionsCount || 3;
+      const validSessions = Array.isArray(scoreObj?.sessions) ? scoreObj.sessions.slice(0, 3) : [];
+      const activeSessions = validSessions.filter((s) => !s.isExempt);
+      const isExempt = Boolean(scoreObj?.isExempt) || (validSessions.length > 0 && activeSessions.length === 0);
+      const sessionsCount = validSessions.length > 0 ? validSessions.length : (scoreObj?.sessionsCount || 3);
+      const attendedCount = isExempt
+        ? 0
+        : validSessions.length > 0
+        ? activeSessions.length
+        : (scoreObj?.sessionsCount ?? 3);
 
       const session1 = scoreObj?.sessions?.[0];
       const session2 = scoreObj?.sessions?.[1];

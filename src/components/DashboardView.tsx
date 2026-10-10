@@ -56,6 +56,10 @@ import {
   isWeekSelfStudyLocked,
   isWeekSelfStudyDisabled,
 } from '../types';
+import {
+  getAttendedSessionsCount,
+  computeClassWeeklySelfStudyResult,
+} from '../utils/selfStudyCalculations';
 
 interface DashboardViewProps {
   selectedWeek: number;
@@ -368,26 +372,40 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     return [10, 11, 12].map((grade) => {
       const gradeClasses = classes.filter((c) => c.grade === grade);
+      const group = selfStudyConfig?.groups?.find(
+        (g) => (g.grades && g.grades.includes(grade)) || g.grade === grade
+      );
+      const maxSessions = group?.sessionsPerWeek ?? 3;
+
       const scoredClasses = gradeClasses.map((cls) => {
         const scoreObj = weekSelfStudyScores.find((s) => s.classId === cls.id);
-        const attendedCount = scoreObj?.sessions?.length || scoreObj?.sessionsCount || 4;
+        const res = computeClassWeeklySelfStudyResult(cls, selectedWeek, selfStudyScores, weeks, selfStudyConfig);
+        const isExempt = Boolean(scoreObj?.isExempt) || res.isExempt;
+        const attendedCount = isExempt ? 0 : getAttendedSessionsCount(scoreObj || (res.hasScore ? res : null), maxSessions);
+        const score = isExempt
+          ? 0
+          : (scoreObj?.score !== undefined ? scoreObj.score : (res.hasScore && res.avgScore > 0 ? res.avgScore : 100.0));
+
         return {
           classId: cls.id,
           className: cls.name,
           grade: cls.grade,
           teacherName: cls.homeroomTeacher || '',
-          score: scoreObj?.score ?? 20.0,
+          score,
           attendedCount,
-          disciplineRating: scoreObj?.disciplineRating ?? 'Xuất sắc',
-          hasFlag: isSelfStudyLocked ? (scoreObj?.hasFlag ?? false) : false,
+          isExempt,
+          disciplineRating: scoreObj?.disciplineRating ?? (score >= 90 ? 'Xuất sắc' : score >= 80 ? 'Tốt' : 'Khá'),
+          hasFlag: Boolean(scoreObj?.hasFlag || res.hasFlag),
         };
       });
 
-      scoredClasses.sort((a, b) => b.score - a.score || a.className.localeCompare(b.className));
-      const top = scoredClasses[0];
-      const avg = scoredClasses.length > 0
-        ? Number((scoredClasses.reduce((acc, curr) => acc + curr.score, 0) / scoredClasses.length).toFixed(3))
-        : 20.0;
+      const rankable = scoredClasses.filter((c) => !c.isExempt && c.attendedCount > 0);
+      const candidates = rankable.length > 0 ? rankable : scoredClasses;
+      candidates.sort((a, b) => b.score - a.score || a.className.localeCompare(b.className));
+      const top = candidates[0];
+      const avg = candidates.length > 0
+        ? Number((candidates.reduce((acc, curr) => acc + curr.score, 0) / candidates.length).toFixed(3))
+        : 100.0;
 
       return {
         grade,
@@ -396,7 +414,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         avgGradeScore: avg,
       };
     });
-  }, [isSelfStudyEnabled, isSelfStudyWeekDisabled, weekSelfStudyScores, classes, isSelfStudyLocked]);
+  }, [isSelfStudyEnabled, isSelfStudyWeekDisabled, weekSelfStudyScores, selfStudyScores, classes, weeks, selfStudyConfig, selectedWeek]);
 
   // Chart Data: Self-Study Grade Comparison
   const selfStudyGradeChartData = useMemo(() => {
@@ -404,7 +422,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     return selfStudyGradeLeaders.map((g) => ({
       name: `Khối ${g.grade}`,
       'Điểm TB Tự Học': g.avgGradeScore,
-      'Điểm Dẫn Đầu': g.topClass?.score || 20,
+      'Điểm Dẫn Đầu': g.topClass?.score || 100,
       leadingClass: g.topClass?.className || '',
     }));
   }, [isSelfStudyEnabled, isSelfStudyWeekDisabled, selfStudyGradeLeaders]);
@@ -434,6 +452,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       teacherName: string;
       score: number;
       attendedCount: number;
+      isExempt: boolean;
       disciplineRating: string;
       hasFlag: boolean;
       rankInGrade: number;
@@ -441,33 +460,50 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
     [10, 11, 12].forEach((grade) => {
       const gradeClasses = classes.filter((c) => c.grade === grade);
+      const group = selfStudyConfig?.groups?.find(
+        (g) => (g.grades && g.grades.includes(grade)) || g.grade === grade
+      );
+      const maxSessions = group?.sessionsPerWeek ?? 3;
+
       const scoredList = gradeClasses.map((cls) => {
         const scoreObj = weekSelfStudyScores.find((s) => s.classId === cls.id);
-        const attendedCount = scoreObj?.sessions?.length || scoreObj?.sessionsCount || 4;
+        const res = computeClassWeeklySelfStudyResult(cls, selectedWeek, selfStudyScores, weeks, selfStudyConfig);
+        const isExempt = Boolean(scoreObj?.isExempt) || res.isExempt;
+        const attendedCount = isExempt ? 0 : getAttendedSessionsCount(scoreObj || (res.hasScore ? res : null), maxSessions);
+        const score = isExempt
+          ? 0
+          : (scoreObj?.score !== undefined ? scoreObj.score : (res.hasScore && res.avgScore > 0 ? res.avgScore : 100.0));
+
         return {
           classId: cls.id,
           className: cls.name,
           grade: cls.grade,
           teacherName: cls.homeroomTeacher || '',
-          score: scoreObj?.score ?? 20.0,
+          score,
           attendedCount,
-          disciplineRating: scoreObj?.disciplineRating ?? 'Xuất sắc',
-          hasFlag: isSelfStudyLocked ? (scoreObj?.hasFlag ?? false) : false,
+          isExempt,
+          disciplineRating: scoreObj?.disciplineRating ?? (score >= 90 ? 'Xuất sắc' : score >= 80 ? 'Tốt' : 'Khá'),
+          hasFlag: isSelfStudyLocked ? (scoreObj?.hasFlag ?? false) : Boolean(scoreObj?.hasFlag || res.hasFlag),
         };
       });
 
-      scoredList.sort((a, b) => b.score - a.score || a.className.localeCompare(b.className));
+      scoredList.sort((a, b) => {
+        if (a.isExempt && !b.isExempt) return 1;
+        if (!a.isExempt && b.isExempt) return -1;
+        return b.score - a.score || a.className.localeCompare(b.className);
+      });
       
-      scoredList.forEach((item, idx) => {
+      let rankCounter = 1;
+      scoredList.forEach((item) => {
         result.push({
           ...item,
-          rankInGrade: idx + 1,
+          rankInGrade: item.isExempt ? 0 : rankCounter++,
         });
       });
     });
 
     return result;
-  }, [isSelfStudyEnabled, weekSelfStudyScores, classes, isSelfStudyLocked]);
+  }, [isSelfStudyEnabled, isSelfStudyWeekDisabled, weekSelfStudyScores, selfStudyScores, classes, weeks, selfStudyConfig, selectedWeek, isSelfStudyLocked]);
 
   // Personalized Greeting
   const greetingText = user
@@ -1464,7 +1500,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <span className="flex items-center gap-1 font-medium">
                       <span>Hoàn thành:</span>
                       <strong className="text-slate-900">
-                        {canViewSelfStudyResults ? `${top?.attendedCount ?? 4} buổi` : '---'}
+                        {canViewSelfStudyResults
+                          ? top?.isExempt
+                            ? 'Miễn'
+                            : `${top?.attendedCount ?? 3} buổi`
+                          : '---'}
                       </strong>
                     </span>
                     <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${
@@ -1590,24 +1630,28 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             className="hover:bg-indigo-50/40 cursor-pointer transition-colors group"
                           >
                             <td className="py-2.5 px-3 text-center">
-                              <span
-                                className={`inline-flex items-center justify-center w-5 h-5 rounded-full font-black text-[11px] ${
-                                  item.rankInGrade === 1
-                                    ? 'bg-amber-400 text-amber-950 shadow-2xs'
-                                    : item.rankInGrade === 2
-                                    ? 'bg-slate-300 text-slate-800'
-                                    : item.rankInGrade === 3
-                                    ? 'bg-amber-700 text-white'
-                                    : 'text-slate-500'
-                                }`}
-                              >
-                                {item.rankInGrade}
-                              </span>
+                              {item.isExempt ? (
+                                <span className="text-slate-400 font-bold">—</span>
+                              ) : (
+                                <span
+                                  className={`inline-flex items-center justify-center w-5 h-5 rounded-full font-black text-[11px] ${
+                                    item.rankInGrade === 1
+                                      ? 'bg-amber-400 text-amber-950 shadow-2xs'
+                                      : item.rankInGrade === 2
+                                      ? 'bg-slate-300 text-slate-800'
+                                      : item.rankInGrade === 3
+                                      ? 'bg-amber-700 text-white'
+                                      : 'text-slate-500'
+                                  }`}
+                                >
+                                  {item.rankInGrade}
+                                </span>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-center">
                               <div className="flex items-center justify-center gap-1.5 font-bold text-xs text-slate-900">
                                 <span>{item.className}</span>
-                                {item.hasFlag && isSelfStudyLocked && (
+                                {item.hasFlag && (
                                   <span
                                     className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white shrink-0 shadow-2xs"
                                     title="Chi đoàn nhận cờ tự học"
@@ -1619,10 +1663,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             </td>
                             <td className="py-2.5 px-2 text-center text-slate-500 font-medium">Khối {item.grade}</td>
                             <td className="py-2.5 px-3 text-center font-medium text-slate-600">
-                              {item.attendedCount} buổi
+                              {item.isExempt ? (
+                                <span className="font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded text-[10px]">Miễn</span>
+                              ) : (
+                                `${item.attendedCount} buổi`
+                              )}
                             </td>
                             <td className="py-2.5 px-3 text-center font-mono font-black text-indigo-600">
-                              {item.score.toFixed(2)}
+                              {item.isExempt ? '—' : item.score.toFixed(2)}
                             </td>
                           </tr>
                         ))}
