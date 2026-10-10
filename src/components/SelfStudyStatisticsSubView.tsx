@@ -21,14 +21,20 @@ import {
   TeacherGradingEvaluation,
   WeekInfo,
   SchoolInfo,
+  SelfStudyConfig,
   isWeekSelfStudyDisabled,
 } from '../types';
+import {
+  hasScoresInWeek,
+  computeClassWeeklySelfStudyResult,
+} from '../utils/selfStudyCalculations';
 
 interface SelfStudyStatisticsSubViewProps {
   classes: ClassItem[];
   selfStudyScores: SelfStudyScore[];
   weeks: WeekInfo[];
   schoolInfo?: SchoolInfo;
+  selfStudyConfig?: SelfStudyConfig;
   onSelectClass?: (classId: string) => void;
   onSelectWeek?: (weekNumber: number) => void;
 }
@@ -80,6 +86,7 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
   selfStudyScores,
   weeks,
   schoolInfo,
+  selfStudyConfig,
   onSelectClass,
   onSelectWeek,
 }) => {
@@ -89,48 +96,6 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
   const printAreaRef = useRef<HTMLDivElement>(null);
 
   const currentPeriod = PERIOD_CONFIGS[activeTab];
-
-  // Helper compute teacher total from 5 criteria
-  const computeTeacherTotal = (evalScore?: TeacherGradingEvaluation): number => {
-    if (!evalScore) return 100;
-    const c = Number(evalScore.criteriaChuyenCan ?? 20);
-    const h = Number(evalScore.criteriaHinhThuc ?? 20);
-    const n = Number(evalScore.criteriaNoiDung ?? 20);
-    const ne = Number(evalScore.criteriaNeNep ?? 20);
-    const kq = Number(evalScore.criteriaKetQua ?? 20);
-    return Math.round((c + h + n + ne + kq) * 100) / 100;
-  };
-
-  const getSessionAvg = (s?: SelfStudySessionScore): number => {
-    if (!s) return 100;
-    let scoreGV1 = 100;
-    let scoreGV2 = 100;
-
-    if (s.teacher1Score) {
-      scoreGV1 = computeTeacherTotal(s.teacher1Score);
-    } else if (s.scoreTeacher1 !== undefined) {
-      scoreGV1 = Number(s.scoreTeacher1);
-    }
-
-    if (s.teacher2Score) {
-      scoreGV2 = computeTeacherTotal(s.teacher2Score);
-    } else if (s.scoreTeacher2 !== undefined) {
-      scoreGV2 = Number(s.scoreTeacher2);
-    }
-
-    return Math.round(((scoreGV1 + scoreGV2) / 2) * 100) / 100;
-  };
-
-  const computeItemAverage = (sessions?: SelfStudySessionScore[], legacyScore?: number): number => {
-    if (sessions && Array.isArray(sessions) && sessions.length > 0) {
-      const sum = sessions.reduce((acc, curr) => acc + getSessionAvg(curr), 0);
-      return Math.round((sum / sessions.length) * 100) / 100;
-    }
-    if (legacyScore !== undefined) {
-      return legacyScore > 10 ? legacyScore : legacyScore * 10;
-    }
-    return 100;
-  };
 
   // Weeks range according to tab
   const weeksRange = useMemo(() => {
@@ -148,30 +113,24 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
   const activeWeeks = useMemo(() => {
     const enabledWeeks = weeks.filter((wk) => !isWeekSelfStudyDisabled(wk));
     const validWeekNumbers = new Set(enabledWeeks.map((wk) => wk.weekNumber));
-    const hasScoresInWeek = (w: number) => {
-      const wkObj = weeks.find((wk) => wk.weekNumber === w);
-      if (isWeekSelfStudyDisabled(wkObj)) return false;
-      return selfStudyScores.some(
-        (s) => s.week === w && ((s.sessions && s.sessions.length > 0) || (s.score !== undefined && s.score > 0))
-      );
-    };
-    return weeksRange.filter((w) => validWeekNumbers.has(w) && (hasScoresInWeek(w) || validWeekNumbers.has(w)));
+    const weeksWithData = weeksRange.filter(
+      (w) => validWeekNumbers.has(w) && hasScoresInWeek(w, selfStudyScores, weeks)
+    );
+    if (weeksWithData.length > 0) {
+      return weeksWithData;
+    }
+    return [];
   }, [weeksRange, selfStudyScores, weeks]);
 
   // Active weeks for HK1 and HK2 (excluding disabled self-study weeks)
   const activeWeeksHK1 = useMemo(() => {
     const enabledWeeks = weeks.filter((wk) => !isWeekSelfStudyDisabled(wk));
     const validWeekNumbers = new Set(enabledWeeks.map((wk) => wk.weekNumber));
-    const hasScoresInWeek = (w: number) => {
-      const wkObj = weeks.find((wk) => wk.weekNumber === w);
-      if (isWeekSelfStudyDisabled(wkObj)) return false;
-      return selfStudyScores.some(
-        (s) => s.week === w && ((s.sessions && s.sessions.length > 0) || (s.score !== undefined && s.score > 0))
-      );
-    };
     const list: number[] = [];
     for (let w = 1; w <= 18; w++) {
-      if (validWeekNumbers.has(w) && (hasScoresInWeek(w) || validWeekNumbers.has(w))) list.push(w);
+      if (validWeekNumbers.has(w) && hasScoresInWeek(w, selfStudyScores, weeks)) {
+        list.push(w);
+      }
     }
     return list;
   }, [selfStudyScores, weeks]);
@@ -179,16 +138,11 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
   const activeWeeksHK2 = useMemo(() => {
     const enabledWeeks = weeks.filter((wk) => !isWeekSelfStudyDisabled(wk));
     const validWeekNumbers = new Set(enabledWeeks.map((wk) => wk.weekNumber));
-    const hasScoresInWeek = (w: number) => {
-      const wkObj = weeks.find((wk) => wk.weekNumber === w);
-      if (isWeekSelfStudyDisabled(wkObj)) return false;
-      return selfStudyScores.some(
-        (s) => s.week === w && ((s.sessions && s.sessions.length > 0) || (s.score !== undefined && s.score > 0))
-      );
-    };
     const list: number[] = [];
     for (let w = 19; w <= 35; w++) {
-      if (validWeekNumbers.has(w) && (hasScoresInWeek(w) || validWeekNumbers.has(w))) list.push(w);
+      if (validWeekNumbers.has(w) && hasScoresInWeek(w, selfStudyScores, weeks)) {
+        list.push(w);
+      }
     }
     return list;
   }, [selfStudyScores, weeks]);
@@ -229,6 +183,7 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
     grade: number;
     group: string;
     weeklyAvgScores: Record<number, number>; // week -> avgScore (thang 100)
+    weeklyExemptMap: Record<number, boolean>; // week -> isExempt
     hk1Avg: number;
     hk2Avg: number;
     periodAverage: number;
@@ -240,21 +195,18 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
 
     const rows: StatClassRow[] = classes.map((cls) => {
       const weeklyScoresMap: Record<number, number> = {};
+      const weeklyExemptMap: Record<number, boolean> = {};
       let totalSum = 0;
       let validWeeksCount = 0;
 
       activeWeeks.forEach((wNum) => {
-        const found = selfStudyScores.find((s) => s.classId === cls.id && s.week === wNum);
-        if (found) {
-          let weekAvg = 0;
-          if (Array.isArray(found.sessions) && found.sessions.length > 0) {
-            weekAvg = computeItemAverage(found.sessions);
-          } else if (found.score !== undefined) {
-            weekAvg = found.score > 10 ? found.score : found.score * 10;
-          }
-          if (weekAvg > 0) {
-            weeklyScoresMap[wNum] = weekAvg;
-            totalSum += weekAvg;
+        const res = computeClassWeeklySelfStudyResult(cls, wNum, selfStudyScores, weeks, selfStudyConfig);
+        if (res.hasScore) {
+          if (res.isExempt) {
+            weeklyExemptMap[wNum] = true;
+          } else if (res.avgScore > 0) {
+            weeklyScoresMap[wNum] = res.avgScore;
+            totalSum += res.avgScore;
             validWeeksCount++;
           }
         }
@@ -264,18 +216,10 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
       let hk1Sum = 0;
       let hk1Count = 0;
       activeWeeksHK1.forEach((wNum) => {
-        const found = selfStudyScores.find((s) => s.classId === cls.id && s.week === wNum);
-        if (found) {
-          let weekAvg = 0;
-          if (Array.isArray(found.sessions) && found.sessions.length > 0) {
-            weekAvg = computeItemAverage(found.sessions);
-          } else if (found.score !== undefined) {
-            weekAvg = found.score > 10 ? found.score : found.score * 10;
-          }
-          if (weekAvg > 0) {
-            hk1Sum += weekAvg;
-            hk1Count++;
-          }
+        const res = computeClassWeeklySelfStudyResult(cls, wNum, selfStudyScores, weeks, selfStudyConfig);
+        if (res.hasScore && !res.isExempt && res.avgScore > 0) {
+          hk1Sum += res.avgScore;
+          hk1Count++;
         }
       });
       const hk1Avg = hk1Count > 0 ? Math.round((hk1Sum / hk1Count) * 100) / 100 : 0;
@@ -284,18 +228,10 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
       let hk2Sum = 0;
       let hk2Count = 0;
       activeWeeksHK2.forEach((wNum) => {
-        const found = selfStudyScores.find((s) => s.classId === cls.id && s.week === wNum);
-        if (found) {
-          let weekAvg = 0;
-          if (Array.isArray(found.sessions) && found.sessions.length > 0) {
-            weekAvg = computeItemAverage(found.sessions);
-          } else if (found.score !== undefined) {
-            weekAvg = found.score > 10 ? found.score : found.score * 10;
-          }
-          if (weekAvg > 0) {
-            hk2Sum += weekAvg;
-            hk2Count++;
-          }
+        const res = computeClassWeeklySelfStudyResult(cls, wNum, selfStudyScores, weeks, selfStudyConfig);
+        if (res.hasScore && !res.isExempt && res.avgScore > 0) {
+          hk2Sum += res.avgScore;
+          hk2Count++;
         }
       });
       const hk2Avg = hk2Count > 0 ? Math.round((hk2Sum / hk2Count) * 100) / 100 : 0;
@@ -321,6 +257,7 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
         grade: cls.grade,
         group: cls.group,
         weeklyAvgScores: weeklyScoresMap,
+        weeklyExemptMap,
         hk1Avg,
         hk2Avg,
         periodAverage,
@@ -329,7 +266,7 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
     });
 
     return rows;
-  }, [classes, selfStudyScores, activeWeeks, activeTab, activeWeeksHK1, activeWeeksHK2]);
+  }, [classes, selfStudyScores, activeWeeks, activeTab, activeWeeksHK1, activeWeeksHK2, weeks, selfStudyConfig]);
 
   // Split and rank per grade for official statistics layout
   const grade10Stats = useMemo(() => {
@@ -431,26 +368,35 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
       // K10
       let max10 = -1;
       grade10Stats.forEach((s) => {
-        const sc = s.weeklyAvgScores[w] ?? 0;
-        if (sc > max10) max10 = sc;
+        if (!s.weeklyExemptMap[w] && s.weeklyAvgScores[w] !== undefined) {
+          if (s.weeklyAvgScores[w] > max10) max10 = s.weeklyAvgScores[w];
+        }
       });
-      const k10Tops = grade10Stats.filter((s) => (s.weeklyAvgScores[w] ?? 0) === max10 && max10 > 0).map((s) => s.className);
+      const k10Tops = grade10Stats
+        .filter((s) => !s.weeklyExemptMap[w] && (s.weeklyAvgScores[w] ?? 0) === max10 && max10 > 0)
+        .map((s) => s.className);
 
       // K11
       let max11 = -1;
       grade11Stats.forEach((s) => {
-        const sc = s.weeklyAvgScores[w] ?? 0;
-        if (sc > max11) max11 = sc;
+        if (!s.weeklyExemptMap[w] && s.weeklyAvgScores[w] !== undefined) {
+          if (s.weeklyAvgScores[w] > max11) max11 = s.weeklyAvgScores[w];
+        }
       });
-      const k11Tops = grade11Stats.filter((s) => (s.weeklyAvgScores[w] ?? 0) === max11 && max11 > 0).map((s) => s.className);
+      const k11Tops = grade11Stats
+        .filter((s) => !s.weeklyExemptMap[w] && (s.weeklyAvgScores[w] ?? 0) === max11 && max11 > 0)
+        .map((s) => s.className);
 
       // K12
       let max12 = -1;
       grade12Stats.forEach((s) => {
-        const sc = s.weeklyAvgScores[w] ?? 0;
-        if (sc > max12) max12 = sc;
+        if (!s.weeklyExemptMap[w] && s.weeklyAvgScores[w] !== undefined) {
+          if (s.weeklyAvgScores[w] > max12) max12 = s.weeklyAvgScores[w];
+        }
       });
-      const k12Tops = grade12Stats.filter((s) => (s.weeklyAvgScores[w] ?? 0) === max12 && max12 > 0).map((s) => s.className);
+      const k12Tops = grade12Stats
+        .filter((s) => !s.weeklyExemptMap[w] && (s.weeklyAvgScores[w] ?? 0) === max12 && max12 > 0)
+        .map((s) => s.className);
 
       result[w] = {
         k10: k10Tops,
@@ -482,32 +428,30 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
     return activeWeeks.map((w) => {
       const getGradeFlagged = (grade: number) => {
         const gradeClasses = classes.filter((c) => c.grade === grade);
-        const scores = gradeClasses.map((cls) => {
-          const sc = selfStudyScores.find((s) => s.week === w && s.classId === cls.id);
-          let avg = 0;
-          let hasScore = false;
-          if (sc && Array.isArray(sc.sessions) && sc.sessions.length > 0) {
-            avg = computeItemAverage(sc.sessions);
-            hasScore = true;
-          } else if (sc && sc.score !== undefined) {
-            avg = sc.score;
-            hasScore = true;
-          }
-          return {
-            className: cls.name,
-            avgScore: avg,
-            hasScore,
-            hasFlag: Boolean(sc?.hasFlag),
-          };
-        }).filter((s) => s.hasScore && s.avgScore > 0);
+        const classResults = gradeClasses
+          .map((cls) => {
+            const res = computeClassWeeklySelfStudyResult(cls, w, selfStudyScores, weeks, selfStudyConfig);
+            return {
+              className: cls.name,
+              avgScore: res.avgScore,
+              isExempt: res.isExempt,
+              hasScore: res.hasScore,
+              hasFlag: res.hasFlag,
+            };
+          })
+          .filter((s) => s.hasScore && !s.isExempt && s.avgScore > 0);
 
-        if (scores.length === 0) return [];
-        const maxScore = Math.max(...scores.map((s) => s.avgScore));
-        const rank1List = scores.filter((s) => s.avgScore === maxScore);
+        if (classResults.length === 0) return [];
+        const maxScore = Math.max(...classResults.map((s) => s.avgScore));
+        const rank1List = classResults.filter((s) => s.avgScore === maxScore);
         if (rank1List.length === 1) {
           return [rank1List[0].className];
         }
-        return rank1List.filter((s) => s.hasFlag).map((s) => s.className);
+        const flagged = rank1List.filter((s) => s.hasFlag);
+        if (flagged.length > 0) {
+          return flagged.map((s) => s.className);
+        }
+        return rank1List.map((s) => s.className);
       };
 
       return {
@@ -517,7 +461,7 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
         k12: getGradeFlagged(12),
       };
     });
-  }, [selfStudyScores, activeWeeks, classes]);
+  }, [selfStudyScores, activeWeeks, classes, weeks, selfStudyConfig]);
 
   // FLAG TALLIES (Total number of flags received per class in active period)
   const flagTalliesByGrade = useMemo(() => {
@@ -728,7 +672,11 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
         };
 
         activeWeeks.forEach((wNum) => {
-          rowData[`TUẦN ${wNum}`] = s.weeklyAvgScores[wNum] !== undefined ? s.weeklyAvgScores[wNum] : '-';
+          if (s.weeklyExemptMap[wNum]) {
+            rowData[`TUẦN ${wNum}`] = 'Miễn';
+          } else {
+            rowData[`TUẦN ${wNum}`] = s.weeklyAvgScores[wNum] !== undefined ? s.weeklyAvgScores[wNum] : '-';
+          }
         });
 
         rowData['TRUNG BÌNH'] = s.periodAverage > 0 ? s.periodAverage : '-';
@@ -984,10 +932,17 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
                       </>
                     ) : (
                       activeWeeks.map((wNum) => {
+                        const isExempt = item.weeklyExemptMap[wNum];
                         const sc = item.weeklyAvgScores[wNum];
                         return (
                           <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-mono text-[9px] xl:text-[10px]">
-                            {sc !== undefined ? sc.toFixed(1) : '-'}
+                            {isExempt ? (
+                              <span className="font-bold text-amber-700 bg-amber-50 px-1 py-0.5 rounded">Miễn</span>
+                            ) : sc !== undefined ? (
+                              sc.toFixed(1)
+                            ) : (
+                              '-'
+                            )}
                           </td>
                         );
                       })
@@ -1064,10 +1019,17 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
                       </>
                     ) : (
                       activeWeeks.map((wNum) => {
+                        const isExempt = item.weeklyExemptMap[wNum];
                         const sc = item.weeklyAvgScores[wNum];
                         return (
                           <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-mono text-[9px] xl:text-[10px]">
-                            {sc !== undefined ? sc.toFixed(1) : '-'}
+                            {isExempt ? (
+                              <span className="font-bold text-amber-700 bg-amber-50 px-1 py-0.5 rounded">Miễn</span>
+                            ) : sc !== undefined ? (
+                              sc.toFixed(1)
+                            ) : (
+                              '-'
+                            )}
                           </td>
                         );
                       })
@@ -1144,10 +1106,17 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
                       </>
                     ) : (
                       activeWeeks.map((wNum) => {
+                        const isExempt = item.weeklyExemptMap[wNum];
                         const sc = item.weeklyAvgScores[wNum];
                         return (
                           <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-mono text-[9px] xl:text-[10px]">
-                            {sc !== undefined ? sc.toFixed(1) : '-'}
+                            {isExempt ? (
+                              <span className="font-bold text-amber-700 bg-amber-50 px-1 py-0.5 rounded">Miễn</span>
+                            ) : sc !== undefined ? (
+                              sc.toFixed(1)
+                            ) : (
+                              '-'
+                            )}
                           </td>
                         );
                       })

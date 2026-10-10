@@ -851,6 +851,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
           selfStudyScores={selfStudyScores}
           weeks={weeks}
           schoolInfo={schoolInfo}
+          selfStudyConfig={selfStudyConfig}
           onSelectClass={onSelectClass}
           onSelectWeek={onSelectWeek}
         />

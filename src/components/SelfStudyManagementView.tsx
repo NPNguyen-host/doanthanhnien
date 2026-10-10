@@ -58,6 +58,10 @@ import {
   isWeekSelfStudyLocked,
   isWeekSelfStudyDisabled,
 } from '../types';
+import {
+  hasScoresInWeek,
+  computeClassWeeklySelfStudyResult,
+} from '../utils/selfStudyCalculations';
 import { apiSaveSelfStudyScore, apiSaveWeek } from '../services/api';
 import {
   isGoogleSheetsConnected,
@@ -301,15 +305,16 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
   };
 
   // Phân quyền xem kết quả thi đua tự học (activeTab === 'weekly'):
-  // 1. Khi tuần đã khóa điểm: Khách và tất cả mọi người đều xem được.
+  // 1. Khi tuần đã tắt thi đua tự học hoặc đã khóa điểm: Khách và tất cả mọi người đều xem được bảng.
   // 2. Khi tuần chưa khóa: Chỉ Admin hoặc tài khoản có quyền "3. Chấm điểm tự học" (nhap_tuhoc) mới xem được để đối chiếu và chấm điểm.
   const canViewSelfStudyWeekly = useMemo(() => {
-    if (isSelfStudyLocked || isSelfStudyDisabled) return true;
+    if (isSelfStudyDisabled) return true;
+    if (isSelfStudyLocked) return true;
     if (!user) return false;
     if (user.role === 'admin' || user.permissions?.includes('admin')) return true;
     if (user.permissions?.includes('nhap_tuhoc')) return true;
     return false;
-  }, [isSelfStudyLocked, isSelfStudyDisabled, user]);
+  }, [isSelfStudyDisabled, isSelfStudyLocked, user]);
 
   // Helper to compute a teacher's total score (Criteria 1-5, sum max 100; Criteria 6 is comment only)
   const computeTeacherTotal = (evalRec?: TeacherGradingEvaluation | null): number => {
@@ -445,6 +450,10 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
       session1Total: number;
       session2Total: number;
       session3Total: number;
+      isS1Exempt: boolean;
+      isS2Exempt: boolean;
+      isS3Exempt: boolean;
+      isClassExempt: boolean;
       session1GV1: number;
       session1GV2: number;
       session2GV1: number;
@@ -465,10 +474,34 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         sessions = createDefaultSessions(cls.grade, cls.name);
       }
 
+      const group = selfStudyConfig?.groups?.find(
+        (g) => (g.grades && g.grades.includes(cls.grade)) || g.grade === cls.grade
+      );
+      const sessionsCount = group?.sessionsPerWeek ?? 3;
+
       const s1Info = getSessionScores(sessions[0]);
       const s2Info = getSessionScores(sessions[1]);
       const s3Info = getSessionScores(sessions[2]);
-      const avg = computeItemAverage(sessions);
+
+      // Buổi hiển thị "Miễn" nếu:
+      // 1. Tuần học đã tắt thi đua tự học (isSelfStudyDisabled)
+      // 2. Buổi đó được miễn chấm / không tổ chức (isExempt)
+      // 3. Buổi không tổ chức theo cấu hình (index >= sessionsCount)
+      const isS1Exempt = isSelfStudyDisabled || Boolean(sessions[0]?.isExempt) || sessionsCount < 1;
+      const isS2Exempt = isSelfStudyDisabled || Boolean(sessions[1]?.isExempt) || sessionsCount < 2;
+      const isS3Exempt = isSelfStudyDisabled || Boolean(sessions[2]?.isExempt) || sessionsCount < 3;
+
+      const validSessions = sessions.slice(0, sessionsCount);
+      const activeSessions = isSelfStudyDisabled ? [] : validSessions.filter((s) => !s.isExempt);
+      const isClassExempt = isSelfStudyDisabled || activeSessions.length === 0;
+
+      const avg = isClassExempt
+        ? 0
+        : Math.round(
+            (activeSessions.reduce((acc, curr) => acc + getSessionScores(curr).sessionAvg, 0) /
+              activeSessions.length) *
+              100
+          ) / 100;
 
       list.push({
         id: existing?.id || `selfstudy-${selectedWeek}-${cls.id}`,
@@ -482,6 +515,10 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         session1Total: s1Info.sessionAvg,
         session2Total: s2Info.sessionAvg,
         session3Total: s3Info.sessionAvg,
+        isS1Exempt,
+        isS2Exempt,
+        isS3Exempt,
+        isClassExempt,
         session1GV1: s1Info.scoreGV1,
         session1GV2: s1Info.scoreGV2,
         session2GV1: s2Info.scoreGV1,
@@ -493,19 +530,30 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         hasFlag: Boolean(existing?.hasFlag),
         note: existing?.note || '',
         supervisor: existing?.supervisor || '',
-        rank: 1,
-        gradeRank: 1,
+        rank: 0,
+        gradeRank: 0,
       });
     });
 
     // Assign gradeRank strictly per Khối (10, 11, 12)
     [10, 11, 12].forEach((g) => {
       const gradeItems = list.filter((item) => item.grade === g);
-      gradeItems.sort((a, b) => b.avgScore - a.avgScore);
+      if (isSelfStudyDisabled) {
+        gradeItems.forEach((item) => {
+          item.gradeRank = 0;
+          item.rank = 0;
+        });
+        return;
+      }
+
+      const rankableItems = gradeItems.filter((item) => !item.isClassExempt);
+      const exemptItems = gradeItems.filter((item) => item.isClassExempt);
+
+      rankableItems.sort((a, b) => b.avgScore - a.avgScore);
       let rank = 1;
-      gradeItems.forEach((item, index) => {
+      rankableItems.forEach((item, index) => {
         if (index > 0) {
-          const prev = gradeItems[index - 1];
+          const prev = rankableItems[index - 1];
           if (prev.avgScore === item.avgScore) {
             item.gradeRank = prev.gradeRank;
             item.rank = prev.gradeRank;
@@ -519,16 +567,26 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         }
         rank++;
       });
+
+      exemptItems.forEach((item) => {
+        item.gradeRank = 0;
+        item.rank = 0;
+      });
     });
 
-    // Sort list by grade (10 -> 11 -> 12), then by gradeRank ascending
+    // Sort list by grade (10 -> 11 -> 12), then by gradeRank ascending (exempt at bottom)
     list.sort((a, b) => {
       if (a.grade !== b.grade) return a.grade - b.grade;
+      if (a.gradeRank === 0 && b.gradeRank === 0) {
+        return a.className.localeCompare(b.className);
+      }
+      if (a.gradeRank === 0) return 1;
+      if (b.gradeRank === 0) return -1;
       return a.gradeRank - b.gradeRank;
     });
 
     return list;
-  }, [classes, selfStudyScores, selectedWeek, selfStudyConfig]);
+  }, [classes, selfStudyScores, selectedWeek, selfStudyConfig, isSelfStudyDisabled]);
 
   // Filtered weekly list
   const filteredWeeklyScores = useMemo(() => {
@@ -620,14 +678,13 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
     if (activeTab === 'weekly') return [];
     const enabledWeeks = weeks.filter((wk) => !isWeekSelfStudyDisabled(wk));
     const validWeekNumbers = new Set(enabledWeeks.map((wk) => wk.weekNumber));
-    const hasScoresInWeek = (w: number) => {
-      const wkObj = weeks.find((wk) => wk.weekNumber === w);
-      if (isWeekSelfStudyDisabled(wkObj)) return false;
-      return selfStudyScores.some(
-        (s) => s.week === w && ((s.sessions && s.sessions.length > 0) || (s.score !== undefined && s.score > 0))
-      );
-    };
-    return weeksRange.filter((w) => validWeekNumbers.has(w) && (hasScoresInWeek(w) || validWeekNumbers.has(w)));
+    const weeksWithData = weeksRange.filter(
+      (w) => validWeekNumbers.has(w) && hasScoresInWeek(w, selfStudyScores, weeks)
+    );
+    if (weeksWithData.length > 0) {
+      return weeksWithData;
+    }
+    return [];
   }, [weeksRange, selfStudyScores, activeTab, weeks]);
 
   const periodEndDate = useMemo(() => {
@@ -666,6 +723,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
     grade: number;
     group: string;
     weeklyAvgScores: Record<number, number>; // week -> avgScore (thang 100)
+    weeklyExemptMap: Record<number, boolean>; // week -> isExempt
     periodAverage: number;
     rank: number;
   }
@@ -675,21 +733,18 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
     const rows: StatClassRow[] = classes.map((cls) => {
       const weeklyScoresMap: Record<number, number> = {};
+      const weeklyExemptMap: Record<number, boolean> = {};
       let totalSum = 0;
       let validWeeksCount = 0;
 
       activeWeeks.forEach((wNum) => {
-        const found = selfStudyScores.find((s) => s.classId === cls.id && s.week === wNum);
-        if (found) {
-          let weekAvg = 0;
-          if (Array.isArray(found.sessions) && found.sessions.length > 0) {
-            weekAvg = computeItemAverage(found.sessions);
-          } else if (found.score !== undefined) {
-            weekAvg = found.score > 10 ? found.score : found.score * 10;
-          }
-          if (weekAvg > 0) {
-            weeklyScoresMap[wNum] = weekAvg;
-            totalSum += weekAvg;
+        const res = computeClassWeeklySelfStudyResult(cls, wNum, selfStudyScores, weeks, selfStudyConfig);
+        if (res.hasScore) {
+          if (res.isExempt) {
+            weeklyExemptMap[wNum] = true;
+          } else if (res.avgScore > 0) {
+            weeklyScoresMap[wNum] = res.avgScore;
+            totalSum += res.avgScore;
             validWeeksCount++;
           }
         }
@@ -703,13 +758,14 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         grade: cls.grade,
         group: cls.group,
         weeklyAvgScores: weeklyScoresMap,
+        weeklyExemptMap,
         periodAverage,
         rank: 0,
       };
     });
 
     return rows;
-  }, [classes, selfStudyScores, activeTab, activeWeeks]);
+  }, [classes, selfStudyScores, activeTab, activeWeeks, weeks, selfStudyConfig]);
 
   // Split and rank per grade for official statistics layout
   const grade10Stats = useMemo(() => {
@@ -829,7 +885,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
   // Rule: Nếu chỉ có 1 lớp hạng 1 duy nhất trong khối -> Tự động nhận cờ. Nếu có nhiều lớp đồng hạng 1 -> Chỉ lớp admin chọn (hasFlag === true) mới nhận cờ.
   const getWeeklyFlagged = (grade: number) => {
     if (isSelfStudyDisabled) return [];
-    const gradeItems = currentWeekScores.filter((s) => s.grade === grade);
+    const gradeItems = currentWeekScores.filter((s) => s.grade === grade && !s.isClassExempt);
     const rank1Items = gradeItems.filter((s) => s.gradeRank === 1);
     if (rank1Items.length === 1) {
       return rank1Items;
@@ -840,13 +896,13 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
   // WEEKLY TOP CARDS (For Part 1: Selected Week)
   const weeklyTopK10 = useMemo(() => {
     if (isSelfStudyDisabled) {
-      return { className: 'Tuần không tính thi đua', score: 0, hasFlag: false };
+      return { className: '—', score: 0, hasFlag: false, isExempt: true };
     }
-    const k10s = currentWeekScores.filter((s) => s.grade === 10 && s.avgScore > 0);
-    if (k10s.length === 0) return { className: '—', score: 0, hasFlag: false };
+    const k10s = currentWeekScores.filter((s) => s.grade === 10 && !s.isClassExempt && s.avgScore > 0);
+    if (k10s.length === 0) return { className: '—', score: 0, hasFlag: false, isExempt: true };
     const rank1List = k10s.filter((s) => s.gradeRank === 1);
     if (rank1List.length === 1) {
-      return { className: rank1List[0].className, score: rank1List[0].avgScore, hasFlag: true };
+      return { className: rank1List[0].className, score: rank1List[0].avgScore, hasFlag: true, isExempt: false };
     }
     const flagged = rank1List.filter((s) => s.hasFlag);
     if (flagged.length > 0) {
@@ -854,24 +910,26 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         className: flagged.map((s) => s.className).join(', '),
         score: flagged[0].avgScore,
         hasFlag: true,
+        isExempt: false,
       };
     }
     return {
       className: rank1List.map((s) => s.className).join(', '),
       score: rank1List[0]?.avgScore ?? 0,
       hasFlag: false,
+      isExempt: false,
     };
   }, [currentWeekScores, isSelfStudyDisabled]);
 
   const weeklyTopK11 = useMemo(() => {
     if (isSelfStudyDisabled) {
-      return { className: 'Tuần không tính thi đua', score: 0, hasFlag: false };
+      return { className: '—', score: 0, hasFlag: false, isExempt: true };
     }
-    const k11s = currentWeekScores.filter((s) => s.grade === 11 && s.avgScore > 0);
-    if (k11s.length === 0) return { className: '—', score: 0, hasFlag: false };
+    const k11s = currentWeekScores.filter((s) => s.grade === 11 && !s.isClassExempt && s.avgScore > 0);
+    if (k11s.length === 0) return { className: '—', score: 0, hasFlag: false, isExempt: true };
     const rank1List = k11s.filter((s) => s.gradeRank === 1);
     if (rank1List.length === 1) {
-      return { className: rank1List[0].className, score: rank1List[0].avgScore, hasFlag: true };
+      return { className: rank1List[0].className, score: rank1List[0].avgScore, hasFlag: true, isExempt: false };
     }
     const flagged = rank1List.filter((s) => s.hasFlag);
     if (flagged.length > 0) {
@@ -879,24 +937,26 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         className: flagged.map((s) => s.className).join(', '),
         score: flagged[0].avgScore,
         hasFlag: true,
+        isExempt: false,
       };
     }
     return {
       className: rank1List.map((s) => s.className).join(', '),
       score: rank1List[0]?.avgScore ?? 0,
       hasFlag: false,
+      isExempt: false,
     };
   }, [currentWeekScores, isSelfStudyDisabled]);
 
   const weeklyTopK12 = useMemo(() => {
     if (isSelfStudyDisabled) {
-      return { className: 'Tuần không tính thi đua', score: 0, hasFlag: false };
+      return { className: '—', score: 0, hasFlag: false, isExempt: true };
     }
-    const k12s = currentWeekScores.filter((s) => s.grade === 12 && s.avgScore > 0);
-    if (k12s.length === 0) return { className: '—', score: 0, hasFlag: false };
+    const k12s = currentWeekScores.filter((s) => s.grade === 12 && !s.isClassExempt && s.avgScore > 0);
+    if (k12s.length === 0) return { className: '—', score: 0, hasFlag: false, isExempt: true };
     const rank1List = k12s.filter((s) => s.gradeRank === 1);
     if (rank1List.length === 1) {
-      return { className: rank1List[0].className, score: rank1List[0].avgScore, hasFlag: true };
+      return { className: rank1List[0].className, score: rank1List[0].avgScore, hasFlag: true, isExempt: false };
     }
     const flagged = rank1List.filter((s) => s.hasFlag);
     if (flagged.length > 0) {
@@ -904,12 +964,14 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         className: flagged.map((s) => s.className).join(', '),
         score: flagged[0].avgScore,
         hasFlag: true,
+        isExempt: false,
       };
     }
     return {
       className: rank1List.map((s) => s.className).join(', '),
       score: rank1List[0]?.avgScore ?? 0,
       hasFlag: false,
+      isExempt: false,
     };
   }, [currentWeekScores, isSelfStudyDisabled]);
 
@@ -926,32 +988,30 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
     return activeWeeks.map((w) => {
       const getGradeFlagged = (grade: number) => {
         const gradeClasses = classes.filter((c) => c.grade === grade);
-        const scores = gradeClasses.map((cls) => {
-          const sc = selfStudyScores.find((s) => s.week === w && s.classId === cls.id);
-          let avg = 0;
-          let hasScore = false;
-          if (sc && Array.isArray(sc.sessions) && sc.sessions.length > 0) {
-            avg = computeItemAverage(sc.sessions);
-            hasScore = true;
-          } else if (sc && sc.score !== undefined) {
-            avg = sc.score;
-            hasScore = true;
-          }
-          return {
-            className: cls.name,
-            avgScore: avg,
-            hasScore,
-            hasFlag: Boolean(sc?.hasFlag),
-          };
-        }).filter((s) => s.hasScore && s.avgScore > 0);
+        const classResults = gradeClasses
+          .map((cls) => {
+            const res = computeClassWeeklySelfStudyResult(cls, w, selfStudyScores, weeks, selfStudyConfig);
+            return {
+              className: cls.name,
+              avgScore: res.avgScore,
+              isExempt: res.isExempt,
+              hasScore: res.hasScore,
+              hasFlag: res.hasFlag,
+            };
+          })
+          .filter((s) => s.hasScore && !s.isExempt && s.avgScore > 0);
 
-        if (scores.length === 0) return [];
-        const maxScore = Math.max(...scores.map((s) => s.avgScore));
-        const rank1List = scores.filter((s) => s.avgScore === maxScore);
+        if (classResults.length === 0) return [];
+        const maxScore = Math.max(...classResults.map((s) => s.avgScore));
+        const rank1List = classResults.filter((s) => s.avgScore === maxScore);
         if (rank1List.length === 1) {
           return [rank1List[0].className];
         }
-        return rank1List.filter((s) => s.hasFlag).map((s) => s.className);
+        const flagged = rank1List.filter((s) => s.hasFlag);
+        if (flagged.length > 0) {
+          return flagged.map((s) => s.className);
+        }
+        return rank1List.map((s) => s.className);
       };
 
       return {
@@ -961,7 +1021,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         k12: getGradeFlagged(12),
       };
     });
-  }, [selfStudyScores, activeWeeks, classes]);
+  }, [selfStudyScores, activeWeeks, classes, weeks, selfStudyConfig]);
 
   // FLAG TALLIES FOR PART 2 (Total number of flags received per class in active period)
   const flagTalliesByGrade = useMemo(() => {
@@ -1432,25 +1492,16 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
     const wb = XLSX.utils.book_new();
 
     if (activeTab === 'weekly') {
-      const rows = currentWeekScores.map((s) => {
-        const s1 = s.sessions?.[0];
-        const s2 = s.sessions?.[1];
-        const s3 = s.sessions?.[2];
-        const isS1Exempt = Boolean(isSelfStudyDisabled || s1?.isExempt);
-        const isS2Exempt = Boolean(isSelfStudyDisabled || s2?.isExempt);
-        const isS3Exempt = Boolean(isSelfStudyDisabled || s3?.isExempt);
-
-        return {
-          'KHỐI': `Khối ${s.grade}`,
-          'CHI ĐOÀN': s.className,
-          'BUỔI 1 (TB)': isS1Exempt ? 'Miễn' : s.session1Total,
-          'BUỔI 2 (TB)': isS2Exempt ? 'Miễn' : s.session2Total,
-          'BUỔI 3 (TB)': isS3Exempt ? 'Miễn' : s.session3Total,
-          'TRUNG BÌNH TUẦN': isSelfStudyDisabled ? '—' : s.avgScore,
-          'HẠNG KHỐI': isSelfStudyDisabled ? '—' : s.gradeRank,
-          'GHI CHÚ': isSelfStudyDisabled ? 'Miễn thi đua tuần' : (s.note || ''),
-        };
-      });
+      const rows = currentWeekScores.map((s) => ({
+        'KHỐI': `Khối ${s.grade}`,
+        'CHI ĐOÀN': s.className,
+        'BUỔI 1 (TB)': s.isS1Exempt ? 'Miễn' : s.session1Total,
+        'BUỔI 2 (TB)': s.isS2Exempt ? 'Miễn' : s.session2Total,
+        'BUỔI 3 (TB)': s.isS3Exempt ? 'Miễn' : s.session3Total,
+        'TRUNG BÌNH TUẦN': s.isClassExempt ? '—' : s.avgScore,
+        'HẠNG KHỐI': s.isClassExempt || !s.gradeRank ? '—' : s.gradeRank,
+        'GHI CHÚ': s.note || '',
+      }));
 
       const ws = XLSX.utils.json_to_sheet(rows);
       XLSX.utils.book_append_sheet(wb, ws, `Ket_Qua_Tuan_${selectedWeek}`);
@@ -1490,7 +1541,11 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         };
 
         activeWeeks.forEach((wNum) => {
-          rowData[`TUẦN ${wNum}`] = s.weeklyAvgScores[wNum] !== undefined ? s.weeklyAvgScores[wNum] : '-';
+          if (s.weeklyExemptMap[wNum]) {
+            rowData[`TUẦN ${wNum}`] = 'Miễn';
+          } else {
+            rowData[`TUẦN ${wNum}`] = s.weeklyAvgScores[wNum] !== undefined ? s.weeklyAvgScores[wNum] : '-';
+          }
         });
 
         rowData['TRUNG BÌNH'] = s.periodAverage > 0 ? s.periodAverage : '-';
@@ -1757,7 +1812,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 <h2 className="text-lg sm:text-xl font-black text-slate-900 uppercase tracking-tight">
                   BẢNG KẾT QUẢ THI ĐUA TỰ HỌC - TUẦN {selectedWeek}
                 </h2>
-                {isSelfStudyDisabled ? null : isSelfStudyLocked ? (
+                {isSelfStudyDisabled ? (
+                  <span className="text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
+                    <PowerOff className="w-3 h-3 text-rose-700" />
+                    <span>Đã tắt</span>
+                  </span>
+                ) : isSelfStudyLocked ? (
                   <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>Đã khóa điểm</span>
@@ -1830,6 +1890,44 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
               >
                 {isExportingPDF ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : <Download className="w-4 h-4 text-white" />}
               </button>
+
+              {/* Bổ sung nút tắt/bật chấm điểm thi đua tự học của tuần kế nút tải về */}
+              {(() => {
+                const isUserAdmin = Boolean(isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin'));
+                const canToggle = Boolean(token && user && isUserAdmin);
+
+                return (
+                  <button
+                    type="button"
+                    onClick={handleToggleSelfStudyDisabled}
+                    disabled={!canToggle || isTogglingSelfStudyDisabled}
+                    className={`w-9 h-9 rounded-xl shadow-2xs flex items-center justify-center transition-all ${
+                      !canToggle
+                        ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
+                        : isSelfStudyDisabled
+                        ? 'bg-amber-600 hover:bg-amber-700 text-white cursor-pointer active:scale-95 ring-2 ring-amber-300'
+                        : 'bg-rose-700 hover:bg-rose-800 text-white cursor-pointer active:scale-95'
+                    }`}
+                    title={
+                      !token
+                        ? 'Cần đăng nhập tài khoản Quản trị viên để tắt/bật tính điểm thi đua tự học của tuần'
+                        : !isUserAdmin
+                        ? 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền tắt/bật tính điểm thi đua tự học của tuần'
+                        : isSelfStudyDisabled
+                        ? `Bấm để BẬT LẠI tính điểm thi đua tự học Tuần ${selectedWeek}`
+                        : `Bấm để TẮT tính điểm thi đua tự học Tuần ${selectedWeek} (khi tắt sẽ không tính đua và không hiện trong Bảng thống kê)`
+                    }
+                  >
+                    {isTogglingSelfStudyDisabled ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-white" />
+                    ) : isSelfStudyDisabled ? (
+                      <Power className="w-4 h-4 text-white" />
+                    ) : (
+                      <PowerOff className="w-4 h-4 text-white" />
+                    )}
+                  </button>
+                );
+              })()}
             </div>
           </div>
         )}
@@ -1861,7 +1959,38 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
             </div>
           ) : (
           <div className="space-y-4">
-            {!isSelfStudyLocked && !isSelfStudyDisabled ? (
+            {isSelfStudyDisabled ? (
+              <div className="bg-rose-50 border border-rose-200 text-rose-950 p-3.5 sm:p-4 rounded-2xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-2xs mb-2">
+                <div className="flex items-center gap-3">
+                  <div className="w-8 h-8 rounded-xl bg-rose-200 text-rose-800 flex items-center justify-center font-bold text-xs shrink-0">
+                    <PowerOff className="w-4 h-4 text-rose-700" />
+                  </div>
+                  <div className="text-xs">
+                    <div className="font-black text-rose-950 flex items-center gap-1.5">
+                      <span>TUẦN {selectedWeek} ĐÃ TẮT THI ĐUA TỰ HỌC</span>
+                    </div>
+                    <p className="text-rose-800 font-medium mt-0.5 leading-relaxed">
+                      Các buổi tự học trong tuần được miễn chấm (hiển thị "Miễn"). Hệ thống không tính điểm trung bình tuần, không xếp thứ hạng khối ("—") và không trao cờ luân lưu.
+                    </p>
+                  </div>
+                </div>
+                {canToggleSelfStudy && (
+                  <button
+                    type="button"
+                    onClick={handleToggleSelfStudyDisabled}
+                    disabled={isTogglingSelfStudyDisabled}
+                    className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-xs font-bold transition-all shadow-2xs cursor-pointer active:scale-95"
+                  >
+                    {isTogglingSelfStudyDisabled ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-white" />
+                    ) : (
+                      <Power className="w-3.5 h-3.5 text-white" />
+                    )}
+                    <span>Bật chấm điểm</span>
+                  </button>
+                )}
+              </div>
+            ) : !isSelfStudyLocked ? (
               <div className="bg-amber-50 border border-amber-200 text-amber-950 p-3.5 sm:p-4 rounded-2xl flex items-start sm:items-center gap-3 shadow-2xs mb-2">
                 <div className="w-8 h-8 rounded-xl bg-amber-200 text-amber-900 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 sm:mt-0">
                   <Eye className="w-4 h-4" />
@@ -1877,73 +2006,95 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
               </div>
             ) : null}
 
-            {/* 3 Lead Grade Boxes (Moved to Part 1 as requested) - Ẩn khi đã tắt thi đua tuần này */}
-            {!isSelfStudyDisabled && (
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                <div className="bg-gradient-to-br from-blue-50 to-blue-100/60 p-4 rounded-2xl border border-blue-200 flex items-center justify-between shadow-2xs">
-                  <div>
-                    <div className="text-[11px] font-black text-blue-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 10</div>
-                    <div className="text-xl font-black text-[#00529C] mt-1">{weeklyTopK10.className}</div>
-                    <div className="text-xs text-blue-800 font-semibold mt-0.5 flex items-center gap-1.5">
-                      <span>ĐTB: <strong>{weeklyTopK10.score.toFixed(2)}</strong> đ</span>
-                      {weeklyTopK10.hasFlag && (
-                        <span
-                          className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
-                          title="Nhận cờ thi đua"
-                        >
-                          <Flag className="w-2.5 h-2.5 fill-white text-white" />
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="w-11 h-11 rounded-2xl bg-[#00529C] text-white flex items-center justify-center font-black text-base shadow-xs">
-                    10
-                  </div>
-                </div>
-
-                <div className="bg-gradient-to-br from-indigo-50 to-indigo-100/60 p-4 rounded-2xl border border-indigo-200 flex items-center justify-between shadow-2xs">
-                  <div>
-                    <div className="text-[11px] font-black text-indigo-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 11</div>
-                    <div className="text-xl font-black text-indigo-900 mt-1">{weeklyTopK11.className}</div>
-                    <div className="text-xs text-indigo-800 font-semibold mt-0.5 flex items-center gap-1.5">
-                      <span>ĐTB: <strong>{weeklyTopK11.score.toFixed(2)}</strong> đ</span>
-                      {weeklyTopK11.hasFlag && (
-                        <span
-                          className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
-                          title="Nhận cờ thi đua"
-                        >
-                          <Flag className="w-2.5 h-2.5 fill-white text-white" />
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black text-base shadow-xs">
-                    11
+            {/* 3 Lead Grade Boxes (Moved to Part 1 as requested) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+              <div className="bg-gradient-to-br from-blue-50 to-blue-100/60 p-4 rounded-2xl border border-blue-200 flex items-center justify-between shadow-2xs">
+                <div>
+                  <div className="text-[11px] font-black text-blue-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 10</div>
+                  <div className="text-xl font-black text-[#00529C] mt-1">{weeklyTopK10.className}</div>
+                  <div className="text-xs text-blue-800 font-semibold mt-0.5 flex items-center gap-1.5">
+                    {isSelfStudyDisabled || weeklyTopK10.isExempt ? (
+                      <span className="text-rose-700 font-bold bg-white/70 px-2 py-0.5 rounded-md border border-rose-200 text-[11px]">
+                        Không tính thi đua tuần này
+                      </span>
+                    ) : (
+                      <>
+                        <span>ĐTB: <strong>{weeklyTopK10.score.toFixed(2)}</strong> đ</span>
+                        {weeklyTopK10.hasFlag && (
+                          <span
+                            className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
+                            title="Nhận cờ thi đua"
+                          >
+                            <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                          </span>
+                        )}
+                      </>
+                    )}
                   </div>
                 </div>
-
-                <div className="bg-gradient-to-br from-purple-50 to-purple-100/60 p-4 rounded-2xl border border-purple-200 flex items-center justify-between shadow-2xs">
-                  <div>
-                    <div className="text-[11px] font-black text-purple-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 12</div>
-                    <div className="text-xl font-black text-purple-900 mt-1">{weeklyTopK12.className}</div>
-                    <div className="text-xs text-purple-800 font-semibold mt-0.5 flex items-center gap-1.5">
-                      <span>ĐTB: <strong>{weeklyTopK12.score.toFixed(2)}</strong> đ</span>
-                      {weeklyTopK12.hasFlag && (
-                        <span
-                          className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
-                          title="Nhận cờ thi đua"
-                        >
-                          <Flag className="w-2.5 h-2.5 fill-white text-white" />
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="w-11 h-11 rounded-2xl bg-purple-600 text-white flex items-center justify-center font-black text-base shadow-xs">
-                    12
-                  </div>
+                <div className="w-11 h-11 rounded-2xl bg-[#00529C] text-white flex items-center justify-center font-black text-base shadow-xs">
+                  10
                 </div>
               </div>
-            )}
+
+              <div className="bg-gradient-to-br from-indigo-50 to-indigo-100/60 p-4 rounded-2xl border border-indigo-200 flex items-center justify-between shadow-2xs">
+                <div>
+                  <div className="text-[11px] font-black text-indigo-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 11</div>
+                  <div className="text-xl font-black text-indigo-900 mt-1">{weeklyTopK11.className}</div>
+                  <div className="text-xs text-indigo-800 font-semibold mt-0.5 flex items-center gap-1.5">
+                    {isSelfStudyDisabled || weeklyTopK11.isExempt ? (
+                      <span className="text-rose-700 font-bold bg-white/70 px-2 py-0.5 rounded-md border border-rose-200 text-[11px]">
+                        Không tính thi đua tuần này
+                      </span>
+                    ) : (
+                      <>
+                        <span>ĐTB: <strong>{weeklyTopK11.score.toFixed(2)}</strong> đ</span>
+                        {weeklyTopK11.hasFlag && (
+                          <span
+                            className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
+                            title="Nhận cờ thi đua"
+                          >
+                            <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black text-base shadow-xs">
+                  11
+                </div>
+              </div>
+
+              <div className="bg-gradient-to-br from-purple-50 to-purple-100/60 p-4 rounded-2xl border border-purple-200 flex items-center justify-between shadow-2xs">
+                <div>
+                  <div className="text-[11px] font-black text-purple-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 12</div>
+                  <div className="text-xl font-black text-purple-900 mt-1">{weeklyTopK12.className}</div>
+                  <div className="text-xs text-purple-800 font-semibold mt-0.5 flex items-center gap-1.5">
+                    {isSelfStudyDisabled || weeklyTopK12.isExempt ? (
+                      <span className="text-rose-700 font-bold bg-white/70 px-2 py-0.5 rounded-md border border-rose-200 text-[11px]">
+                        Không tính thi đua tuần này
+                      </span>
+                    ) : (
+                      <>
+                        <span>ĐTB: <strong>{weeklyTopK12.score.toFixed(2)}</strong> đ</span>
+                        {weeklyTopK12.hasFlag && (
+                          <span
+                            className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
+                            title="Nhận cờ thi đua"
+                          >
+                            <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                          </span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="w-11 h-11 rounded-2xl bg-purple-600 text-white flex items-center justify-center font-black text-base shadow-xs">
+                  12
+                </div>
+              </div>
+            </div>
 
             {isWeekLocked && (
               <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-2xl flex items-center gap-3 text-xs font-bold shadow-2xs">
@@ -1981,25 +2132,18 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                     </tr>
                   ) : (
                     filteredWeeklyScores.map((item) => {
-                      const isTop1 = item.gradeRank === 1;
-                      const isTop2 = item.gradeRank === 2;
-                      const isTop3 = item.gradeRank === 3;
-                      const canGrade = canUserGradeThisClass(item) && !isWeekLocked && !isSelfStudyDisabled;
-                      const canManageFlag = (isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin')) && !isWeekLocked && !isSelfStudyDisabled;
+                      const isClassExempt = isSelfStudyDisabled || item.isClassExempt;
+                      const isTop1 = !isClassExempt && item.gradeRank === 1;
+                      const isTop2 = !isClassExempt && item.gradeRank === 2;
+                      const isTop3 = !isClassExempt && item.gradeRank === 3;
+                      const canGrade = canUserGradeThisClass(item) && !isWeekLocked && !isClassExempt;
+                      const canManageFlag = (isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin')) && !isWeekLocked && !isClassExempt;
 
                       // Check tie for rank 1 in this grade
-                      const rank1InGrade = currentWeekScores.filter((s) => s.grade === item.grade && s.gradeRank === 1);
+                      const rank1InGrade = currentWeekScores.filter((s) => s.grade === item.grade && !s.isClassExempt && s.gradeRank === 1);
                       const hasTieInGrade = rank1InGrade.length > 1;
                       // Flag winner rule: single rank 1 gets it automatically, otherwise must be selected by admin (hasFlag = true)
-                      const isFlagWinner = !isSelfStudyDisabled && isTop1 && (!hasTieInGrade || item.hasFlag);
-
-                      const s1 = item.sessions?.[0];
-                      const s2 = item.sessions?.[1];
-                      const s3 = item.sessions?.[2];
-
-                      const isS1Exempt = Boolean(isSelfStudyDisabled || s1?.isExempt);
-                      const isS2Exempt = Boolean(isSelfStudyDisabled || s2?.isExempt);
-                      const isS3Exempt = Boolean(isSelfStudyDisabled || s3?.isExempt);
+                      const isFlagWinner = !isClassExempt && isTop1 && (!hasTieInGrade || item.hasFlag);
 
                       return (
                         <tr
@@ -2051,8 +2195,8 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
                           {/* BUỔI 1 (TB) - Hidden on mobile */}
                           <td className="py-3 px-3 text-center hidden md:table-cell">
-                            {isS1Exempt ? (
-                              <span className="inline-block px-3 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 font-bold text-xs shadow-2xs">
+                            {item.isS1Exempt ? (
+                              <span className="inline-block px-2.5 py-0.5 rounded-lg bg-amber-100 text-amber-800 font-bold text-xs border border-amber-200 shadow-2xs">
                                 Miễn
                               </span>
                             ) : (
@@ -2064,8 +2208,8 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
                           {/* BUỔI 2 (TB) - Hidden on mobile */}
                           <td className="py-3 px-3 text-center hidden md:table-cell">
-                            {isS2Exempt ? (
-                              <span className="inline-block px-3 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 font-bold text-xs shadow-2xs">
+                            {item.isS2Exempt ? (
+                              <span className="inline-block px-2.5 py-0.5 rounded-lg bg-amber-100 text-amber-800 font-bold text-xs border border-amber-200 shadow-2xs">
                                 Miễn
                               </span>
                             ) : (
@@ -2077,8 +2221,8 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
                           {/* BUỔI 3 (TB) - Hidden on mobile */}
                           <td className="py-3 px-3 text-center hidden md:table-cell">
-                            {isS3Exempt ? (
-                              <span className="inline-block px-3 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 font-bold text-xs shadow-2xs">
+                            {item.isS3Exempt ? (
+                              <span className="inline-block px-2.5 py-0.5 rounded-lg bg-amber-100 text-amber-800 font-bold text-xs border border-amber-200 shadow-2xs">
                                 Miễn
                               </span>
                             ) : (
@@ -2090,8 +2234,11 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
                           {/* TRUNG BÌNH TUẦN */}
                           <td className="py-3 px-2 sm:px-3 text-center bg-blue-50/30">
-                            {isSelfStudyDisabled ? (
-                              <span className="inline-block px-2 sm:px-3 py-1 rounded-lg bg-slate-100 text-slate-400 font-bold text-xs" title="Tuần không tính thi đua">
+                            {isClassExempt ? (
+                              <span
+                                className="inline-block px-2.5 py-1 rounded-lg font-bold text-xs text-slate-400 bg-slate-100 border border-slate-200"
+                                title="Miễn tính điểm trung bình"
+                              >
                                 —
                               </span>
                             ) : (
@@ -2111,8 +2258,8 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
                           {/* HẠNG KHỐI */}
                           <td className="py-3 px-2 sm:px-3 text-center">
-                            {isSelfStudyDisabled ? (
-                              <span className="text-[11px] text-slate-400 font-medium italic" title="Tuần không tính thi đua">—</span>
+                            {isClassExempt || !item.gradeRank ? (
+                              <span className="text-slate-400 font-bold text-sm" title="Không xếp thứ hạng">—</span>
                             ) : isTop1 ? (
                               <span className="inline-flex items-center justify-center w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-amber-400 text-white font-black text-xs shadow-xs">
                                 1
@@ -2142,12 +2289,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                               </button>
 
                               {/* Flag Award Action / Badge:
-                                  - Khi tuần bị tắt thi đua: Không trao cờ.
+                                  - Khi tuần bị tắt thi đua hoặc được miễn: Không trao cờ.
                                   - Nếu chỉ có 1 lớp hạng 1 duy nhất trong khối: Tự động nhận cờ, KHÔNG hiện nút chọn.
                                   - Nếu có nhiều lớp đồng hạng 1: Hiện nút "Chọn nhận cờ" cho Admin chọn.
-                                  - Lớp hạng > 1: Không hiện nút cờ.
+                                  - Lớp hạng > 1 hoặc được miễn: Không hiện nút cờ.
                               */}
-                              {!isSelfStudyDisabled && isTop1 && (
+                              {!isClassExempt && isTop1 && (
                                 !hasTieInGrade ? (
                                   <span
                                     className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-rose-600 text-white flex items-center justify-center shadow-2xs"
@@ -2227,9 +2374,8 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
               </table>
             </div>
 
-            {/* 2. BẢNG NHẬN XÉT CỦA GIÁO VIÊN TRỰC - Ẩn khi đã tắt thi đua tự học */}
-            {!isSelfStudyDisabled && (
-              <div className="space-y-4 pt-4">
+            {/* 2. BẢNG NHẬN XÉT CỦA GIÁO VIÊN TRỰC */}
+            <div className="space-y-4 pt-4">
               {/* Header toolbar card - Đóng khung thanh tiêu đề và bộ lọc theo yêu cầu */}
               <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex items-start sm:items-center gap-3">
@@ -2595,7 +2741,6 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 </table>
               </div>
             </div>
-            )}
           </div>
         )
       ) : activeWeeks.length === 0 ? (
@@ -2719,10 +2864,17 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                           {item.className}
                         </td>
                         {activeWeeks.map((wNum) => {
+                          const isExempt = item.weeklyExemptMap[wNum];
                           const sc = item.weeklyAvgScores[wNum];
                           return (
                             <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-mono text-[9px] xl:text-[10px]">
-                              {sc !== undefined ? sc.toFixed(1) : '-'}
+                              {isExempt ? (
+                                <span className="font-bold text-amber-700 bg-amber-50 px-1 py-0.5 rounded">Miễn</span>
+                              ) : sc !== undefined ? (
+                                sc.toFixed(1)
+                              ) : (
+                                '-'
+                              )}
                             </td>
                           );
                         })}
@@ -2772,10 +2924,17 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                           {item.className}
                         </td>
                         {activeWeeks.map((wNum) => {
+                          const isExempt = item.weeklyExemptMap[wNum];
                           const sc = item.weeklyAvgScores[wNum];
                           return (
                             <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-mono text-[9px] xl:text-[10px]">
-                              {sc !== undefined ? sc.toFixed(1) : '-'}
+                              {isExempt ? (
+                                <span className="font-bold text-amber-700 bg-amber-50 px-1 py-0.5 rounded">Miễn</span>
+                              ) : sc !== undefined ? (
+                                sc.toFixed(1)
+                              ) : (
+                                '-'
+                              )}
                             </td>
                           );
                         })}
@@ -2825,10 +2984,17 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                           {item.className}
                         </td>
                         {activeWeeks.map((wNum) => {
+                          const isExempt = item.weeklyExemptMap[wNum];
                           const sc = item.weeklyAvgScores[wNum];
                           return (
                             <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-mono text-[9px] xl:text-[10px]">
-                              {sc !== undefined ? sc.toFixed(1) : '-'}
+                              {isExempt ? (
+                                <span className="font-bold text-amber-700 bg-amber-50 px-1 py-0.5 rounded">Miễn</span>
+                              ) : sc !== undefined ? (
+                                sc.toFixed(1)
+                              ) : (
+                                '-'
+                              )}
                             </td>
                           );
                         })}
@@ -3258,7 +3424,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 const t2 = sess.teacher2Score;
                 const t1Name = sess.teacher1Name || sess.teacher1 || t1?.teacherName || t1?.teacherUsername || 'Giáo viên 1';
                 const t2Name = sess.teacher2Name || sess.teacher2 || t2?.teacherName || t2?.teacherUsername || 'Giáo viên 2';
-                const isExempt = Boolean(sess.isExempt || isSelfStudyDisabled);
+                const isExempt = Boolean(sess.isExempt);
 
                 return (
                   <div key={idx} className={`rounded-2xl p-4 sm:p-5 border space-y-4 ${
