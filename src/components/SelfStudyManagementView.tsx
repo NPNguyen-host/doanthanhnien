@@ -304,12 +304,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
   // 1. Khi tuần đã khóa điểm: Khách và tất cả mọi người đều xem được.
   // 2. Khi tuần chưa khóa: Chỉ Admin hoặc tài khoản có quyền "3. Chấm điểm tự học" (nhap_tuhoc) mới xem được để đối chiếu và chấm điểm.
   const canViewSelfStudyWeekly = useMemo(() => {
-    if (isSelfStudyLocked) return true;
+    if (isSelfStudyLocked || isSelfStudyDisabled) return true;
     if (!user) return false;
     if (user.role === 'admin' || user.permissions?.includes('admin')) return true;
     if (user.permissions?.includes('nhap_tuhoc')) return true;
     return false;
-  }, [isSelfStudyLocked, user]);
+  }, [isSelfStudyLocked, isSelfStudyDisabled, user]);
 
   // Helper to compute a teacher's total score (Criteria 1-5, sum max 100; Criteria 6 is comment only)
   const computeTeacherTotal = (evalRec?: TeacherGradingEvaluation | null): number => {
@@ -1432,16 +1432,25 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
     const wb = XLSX.utils.book_new();
 
     if (activeTab === 'weekly') {
-      const rows = currentWeekScores.map((s) => ({
-        'KHỐI': `Khối ${s.grade}`,
-        'CHI ĐOÀN': s.className,
-        'BUỔI 1 (TB)': s.session1Total,
-        'BUỔI 2 (TB)': s.session2Total,
-        'BUỔI 3 (TB)': s.session3Total,
-        'TRUNG BÌNH TUẦN': s.avgScore,
-        'HẠNG KHỐI': s.gradeRank,
-        'GHI CHÚ': s.note || '',
-      }));
+      const rows = currentWeekScores.map((s) => {
+        const s1 = s.sessions?.[0];
+        const s2 = s.sessions?.[1];
+        const s3 = s.sessions?.[2];
+        const isS1Exempt = Boolean(isSelfStudyDisabled || s1?.isExempt);
+        const isS2Exempt = Boolean(isSelfStudyDisabled || s2?.isExempt);
+        const isS3Exempt = Boolean(isSelfStudyDisabled || s3?.isExempt);
+
+        return {
+          'KHỐI': `Khối ${s.grade}`,
+          'CHI ĐOÀN': s.className,
+          'BUỔI 1 (TB)': isS1Exempt ? 'Miễn' : s.session1Total,
+          'BUỔI 2 (TB)': isS2Exempt ? 'Miễn' : s.session2Total,
+          'BUỔI 3 (TB)': isS3Exempt ? 'Miễn' : s.session3Total,
+          'TRUNG BÌNH TUẦN': isSelfStudyDisabled ? '—' : s.avgScore,
+          'HẠNG KHỐI': isSelfStudyDisabled ? '—' : s.gradeRank,
+          'GHI CHÚ': isSelfStudyDisabled ? 'Miễn thi đua tuần' : (s.note || ''),
+        };
+      });
 
       const ws = XLSX.utils.json_to_sheet(rows);
       XLSX.utils.book_append_sheet(wb, ws, `Ket_Qua_Tuan_${selectedWeek}`);
@@ -1748,12 +1757,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 <h2 className="text-lg sm:text-xl font-black text-slate-900 uppercase tracking-tight">
                   BẢNG KẾT QUẢ THI ĐUA TỰ HỌC - TUẦN {selectedWeek}
                 </h2>
-                {isSelfStudyDisabled ? (
-                  <span className="text-[11px] font-bold bg-rose-100 text-rose-800 border border-rose-300 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-2xs">
-                    <PowerOff className="w-3 h-3 text-rose-700" />
-                    <span>Đã tắt</span>
-                  </span>
-                ) : isSelfStudyLocked ? (
+                {isSelfStudyDisabled ? null : isSelfStudyLocked ? (
                   <span className="text-[11px] font-bold bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>Đã khóa điểm</span>
@@ -1811,59 +1815,21 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
               <button
                 type="button"
                 onClick={handleExportExcel}
-                disabled={!canViewSelfStudyWeekly || isSelfStudyDisabled}
+                disabled={!canViewSelfStudyWeekly}
                 className="w-9 h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white shadow-2xs flex items-center justify-center cursor-pointer transition-all active:scale-95"
-                title={isSelfStudyDisabled ? `Tuần ${selectedWeek} đã tắt tính điểm thi đua tự học` : !canViewSelfStudyWeekly ? 'Cần đăng nhập hoặc chờ khóa điểm' : !isSelfStudyLocked ? 'Xuất file Excel kết quả tự học (Xem trước)' : 'Xuất file Excel kết quả tự học tuần'}
+                title={!canViewSelfStudyWeekly ? 'Cần đăng nhập hoặc chờ khóa điểm' : !isSelfStudyLocked ? 'Xuất file Excel kết quả tự học (Xem trước)' : 'Xuất file Excel kết quả tự học tuần'}
               >
                 <FileSpreadsheet className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={handleExportPDF}
-                disabled={!canViewSelfStudyWeekly || isExportingPDF || isSelfStudyDisabled}
+                disabled={!canViewSelfStudyWeekly || isExportingPDF}
                 className="w-9 h-9 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white shadow-2xs flex items-center justify-center cursor-pointer transition-all active:scale-95"
-                title={isSelfStudyDisabled ? `Tuần ${selectedWeek} đã tắt tính điểm thi đua tự học` : !canViewSelfStudyWeekly ? 'Cần đăng nhập hoặc chờ khóa điểm' : !isSelfStudyLocked ? 'Tải file PDF (Xem trước)' : 'Tải về file PDF chuẩn A4 giấy ngang'}
+                title={!canViewSelfStudyWeekly ? 'Cần đăng nhập hoặc chờ khóa điểm' : !isSelfStudyLocked ? 'Tải file PDF (Xem trước)' : 'Tải về file PDF chuẩn A4 giấy ngang'}
               >
                 {isExportingPDF ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : <Download className="w-4 h-4 text-white" />}
               </button>
-
-              {/* Bổ sung nút tắt/bật chấm điểm thi đua tự học của tuần kế nút tải về */}
-              {(() => {
-                const isUserAdmin = Boolean(isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin'));
-                const canToggle = Boolean(token && user && isUserAdmin);
-
-                return (
-                  <button
-                    type="button"
-                    onClick={handleToggleSelfStudyDisabled}
-                    disabled={!canToggle || isTogglingSelfStudyDisabled}
-                    className={`w-9 h-9 rounded-xl shadow-2xs flex items-center justify-center transition-all ${
-                      !canToggle
-                        ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300'
-                        : isSelfStudyDisabled
-                        ? 'bg-amber-600 hover:bg-amber-700 text-white cursor-pointer active:scale-95 ring-2 ring-amber-300'
-                        : 'bg-rose-700 hover:bg-rose-800 text-white cursor-pointer active:scale-95'
-                    }`}
-                    title={
-                      !token
-                        ? 'Cần đăng nhập tài khoản Quản trị viên để tắt/bật tính điểm thi đua tự học của tuần'
-                        : !isUserAdmin
-                        ? 'Chỉ tài khoản Quản trị viên (Admin) mới có quyền tắt/bật tính điểm thi đua tự học của tuần'
-                        : isSelfStudyDisabled
-                        ? `Bấm để BẬT LẠI tính điểm thi đua tự học Tuần ${selectedWeek}`
-                        : `Bấm để TẮT tính điểm thi đua tự học Tuần ${selectedWeek} (khi tắt sẽ không tính đua và không hiện trong Bảng thống kê)`
-                    }
-                  >
-                    {isTogglingSelfStudyDisabled ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-white" />
-                    ) : isSelfStudyDisabled ? (
-                      <Power className="w-4 h-4 text-white" />
-                    ) : (
-                      <PowerOff className="w-4 h-4 text-white" />
-                    )}
-                  </button>
-                );
-              })()}
             </div>
           </div>
         )}
@@ -1893,40 +1859,9 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 </div>
               </div>
             </div>
-          ) : isSelfStudyDisabled ? (
-            <div className="py-12 sm:py-16 text-center space-y-4 max-w-lg mx-auto">
-              <div className="w-16 h-16 rounded-3xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto shadow-xs">
-                <PowerOff className="w-8 h-8 text-rose-600" />
-              </div>
-              <div className="space-y-2">
-                <h3 className="text-lg font-black text-slate-900 uppercase">
-                  Tuần {selectedWeek} không tính điểm
-                </h3>
-                <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                  Các kết quả xếp hạng, điểm số và nhận xét của tuần này không hiển thị.
-                </p>
-                {canToggleSelfStudy && (
-                  <div className="pt-3">
-                    <button
-                      type="button"
-                      onClick={handleToggleSelfStudyDisabled}
-                      disabled={isTogglingSelfStudyDisabled}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#00529C] hover:bg-[#003d75] text-white text-xs font-bold transition-all shadow-xs cursor-pointer active:scale-95"
-                    >
-                      {isTogglingSelfStudyDisabled ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-white" />
-                      ) : (
-                        <Power className="w-4 h-4 text-emerald-400" />
-                      )}
-                      <span>Bật chấm điểm Tuần {selectedWeek}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
           ) : (
           <div className="space-y-4">
-            {!isSelfStudyLocked ? (
+            {!isSelfStudyLocked && !isSelfStudyDisabled ? (
               <div className="bg-amber-50 border border-amber-200 text-amber-950 p-3.5 sm:p-4 rounded-2xl flex items-start sm:items-center gap-3 shadow-2xs mb-2">
                 <div className="w-8 h-8 rounded-xl bg-amber-200 text-amber-900 flex items-center justify-center font-bold text-xs shrink-0 mt-0.5 sm:mt-0">
                   <Eye className="w-4 h-4" />
@@ -1942,95 +1877,73 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
               </div>
             ) : null}
 
-            {/* 3 Lead Grade Boxes (Moved to Part 1 as requested) */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-              <div className="bg-gradient-to-br from-blue-50 to-blue-100/60 p-4 rounded-2xl border border-blue-200 flex items-center justify-between shadow-2xs">
-                <div>
-                  <div className="text-[11px] font-black text-blue-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 10</div>
-                  <div className="text-xl font-black text-[#00529C] mt-1">{weeklyTopK10.className}</div>
-                  <div className="text-xs text-blue-800 font-semibold mt-0.5 flex items-center gap-1.5">
-                    {isSelfStudyDisabled ? (
-                      <span className="text-rose-700 font-bold bg-white/70 px-2 py-0.5 rounded-md border border-rose-200 text-[11px]">
-                        Không tính thi đua tuần này
-                      </span>
-                    ) : (
-                      <>
-                        <span>ĐTB: <strong>{weeklyTopK10.score.toFixed(2)}</strong> đ</span>
-                        {weeklyTopK10.hasFlag && (
-                          <span
-                            className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
-                            title="Nhận cờ thi đua"
-                          >
-                            <Flag className="w-2.5 h-2.5 fill-white text-white" />
-                          </span>
-                        )}
-                      </>
-                    )}
+            {/* 3 Lead Grade Boxes (Moved to Part 1 as requested) - Ẩn khi đã tắt thi đua tuần này */}
+            {!isSelfStudyDisabled && (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                <div className="bg-gradient-to-br from-blue-50 to-blue-100/60 p-4 rounded-2xl border border-blue-200 flex items-center justify-between shadow-2xs">
+                  <div>
+                    <div className="text-[11px] font-black text-blue-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 10</div>
+                    <div className="text-xl font-black text-[#00529C] mt-1">{weeklyTopK10.className}</div>
+                    <div className="text-xs text-blue-800 font-semibold mt-0.5 flex items-center gap-1.5">
+                      <span>ĐTB: <strong>{weeklyTopK10.score.toFixed(2)}</strong> đ</span>
+                      {weeklyTopK10.hasFlag && (
+                        <span
+                          className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
+                          title="Nhận cờ thi đua"
+                        >
+                          <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="w-11 h-11 rounded-2xl bg-[#00529C] text-white flex items-center justify-center font-black text-base shadow-xs">
+                    10
                   </div>
                 </div>
-                <div className="w-11 h-11 rounded-2xl bg-[#00529C] text-white flex items-center justify-center font-black text-base shadow-xs">
-                  10
-                </div>
-              </div>
 
-              <div className="bg-gradient-to-br from-indigo-50 to-indigo-100/60 p-4 rounded-2xl border border-indigo-200 flex items-center justify-between shadow-2xs">
-                <div>
-                  <div className="text-[11px] font-black text-indigo-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 11</div>
-                  <div className="text-xl font-black text-indigo-900 mt-1">{weeklyTopK11.className}</div>
-                  <div className="text-xs text-indigo-800 font-semibold mt-0.5 flex items-center gap-1.5">
-                    {isSelfStudyDisabled ? (
-                      <span className="text-rose-700 font-bold bg-white/70 px-2 py-0.5 rounded-md border border-rose-200 text-[11px]">
-                        Không tính thi đua tuần này
-                      </span>
-                    ) : (
-                      <>
-                        <span>ĐTB: <strong>{weeklyTopK11.score.toFixed(2)}</strong> đ</span>
-                        {weeklyTopK11.hasFlag && (
-                          <span
-                            className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
-                            title="Nhận cờ thi đua"
-                          >
-                            <Flag className="w-2.5 h-2.5 fill-white text-white" />
-                          </span>
-                        )}
-                      </>
-                    )}
+                <div className="bg-gradient-to-br from-indigo-50 to-indigo-100/60 p-4 rounded-2xl border border-indigo-200 flex items-center justify-between shadow-2xs">
+                  <div>
+                    <div className="text-[11px] font-black text-indigo-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 11</div>
+                    <div className="text-xl font-black text-indigo-900 mt-1">{weeklyTopK11.className}</div>
+                    <div className="text-xs text-indigo-800 font-semibold mt-0.5 flex items-center gap-1.5">
+                      <span>ĐTB: <strong>{weeklyTopK11.score.toFixed(2)}</strong> đ</span>
+                      {weeklyTopK11.hasFlag && (
+                        <span
+                          className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
+                          title="Nhận cờ thi đua"
+                        >
+                          <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black text-base shadow-xs">
+                    11
                   </div>
                 </div>
-                <div className="w-11 h-11 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black text-base shadow-xs">
-                  11
-                </div>
-              </div>
 
-              <div className="bg-gradient-to-br from-purple-50 to-purple-100/60 p-4 rounded-2xl border border-purple-200 flex items-center justify-between shadow-2xs">
-                <div>
-                  <div className="text-[11px] font-black text-purple-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 12</div>
-                  <div className="text-xl font-black text-purple-900 mt-1">{weeklyTopK12.className}</div>
-                  <div className="text-xs text-purple-800 font-semibold mt-0.5 flex items-center gap-1.5">
-                    {isSelfStudyDisabled ? (
-                      <span className="text-rose-700 font-bold bg-white/70 px-2 py-0.5 rounded-md border border-rose-200 text-[11px]">
-                        Không tính thi đua tuần này
-                      </span>
-                    ) : (
-                      <>
-                        <span>ĐTB: <strong>{weeklyTopK12.score.toFixed(2)}</strong> đ</span>
-                        {weeklyTopK12.hasFlag && (
-                          <span
-                            className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
-                            title="Nhận cờ thi đua"
-                          >
-                            <Flag className="w-2.5 h-2.5 fill-white text-white" />
-                          </span>
-                        )}
-                      </>
-                    )}
+                <div className="bg-gradient-to-br from-purple-50 to-purple-100/60 p-4 rounded-2xl border border-purple-200 flex items-center justify-between shadow-2xs">
+                  <div>
+                    <div className="text-[11px] font-black text-purple-700 uppercase tracking-wide">🏆 HẠNG NHẤT KHỐI 12</div>
+                    <div className="text-xl font-black text-purple-900 mt-1">{weeklyTopK12.className}</div>
+                    <div className="text-xs text-purple-800 font-semibold mt-0.5 flex items-center gap-1.5">
+                      <span>ĐTB: <strong>{weeklyTopK12.score.toFixed(2)}</strong> đ</span>
+                      {weeklyTopK12.hasFlag && (
+                        <span
+                          className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
+                          title="Nhận cờ thi đua"
+                        >
+                          <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="w-11 h-11 rounded-2xl bg-purple-600 text-white flex items-center justify-center font-black text-base shadow-xs">
+                    12
                   </div>
                 </div>
-                <div className="w-11 h-11 rounded-2xl bg-purple-600 text-white flex items-center justify-center font-black text-base shadow-xs">
-                  12
-                </div>
               </div>
-            </div>
+            )}
 
             {isWeekLocked && (
               <div className="bg-amber-50 border border-amber-200 text-amber-900 px-4 py-3 rounded-2xl flex items-center gap-3 text-xs font-bold shadow-2xs">
@@ -2071,14 +1984,22 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                       const isTop1 = item.gradeRank === 1;
                       const isTop2 = item.gradeRank === 2;
                       const isTop3 = item.gradeRank === 3;
-                      const canGrade = canUserGradeThisClass(item) && !isWeekLocked;
-                      const canManageFlag = (isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin')) && !isWeekLocked;
+                      const canGrade = canUserGradeThisClass(item) && !isWeekLocked && !isSelfStudyDisabled;
+                      const canManageFlag = (isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin')) && !isWeekLocked && !isSelfStudyDisabled;
 
                       // Check tie for rank 1 in this grade
                       const rank1InGrade = currentWeekScores.filter((s) => s.grade === item.grade && s.gradeRank === 1);
                       const hasTieInGrade = rank1InGrade.length > 1;
                       // Flag winner rule: single rank 1 gets it automatically, otherwise must be selected by admin (hasFlag = true)
                       const isFlagWinner = !isSelfStudyDisabled && isTop1 && (!hasTieInGrade || item.hasFlag);
+
+                      const s1 = item.sessions?.[0];
+                      const s2 = item.sessions?.[1];
+                      const s3 = item.sessions?.[2];
+
+                      const isS1Exempt = Boolean(isSelfStudyDisabled || s1?.isExempt);
+                      const isS2Exempt = Boolean(isSelfStudyDisabled || s2?.isExempt);
+                      const isS3Exempt = Boolean(isSelfStudyDisabled || s3?.isExempt);
 
                       return (
                         <tr
@@ -2130,38 +2051,62 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
                           {/* BUỔI 1 (TB) - Hidden on mobile */}
                           <td className="py-3 px-3 text-center hidden md:table-cell">
-                            <span className="inline-block px-3 py-1 rounded-lg bg-slate-100 text-slate-800 font-black text-xs shadow-2xs">
-                              {item.session1Total.toFixed(1)}
-                            </span>
+                            {isS1Exempt ? (
+                              <span className="inline-block px-3 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 font-bold text-xs shadow-2xs">
+                                Miễn
+                              </span>
+                            ) : (
+                              <span className="inline-block px-3 py-1 rounded-lg bg-slate-100 text-slate-800 font-black text-xs shadow-2xs">
+                                {item.session1Total.toFixed(1)}
+                              </span>
+                            )}
                           </td>
 
                           {/* BUỔI 2 (TB) - Hidden on mobile */}
                           <td className="py-3 px-3 text-center hidden md:table-cell">
-                            <span className="inline-block px-3 py-1 rounded-lg bg-slate-100 text-slate-800 font-black text-xs shadow-2xs">
-                              {item.session2Total.toFixed(1)}
-                            </span>
+                            {isS2Exempt ? (
+                              <span className="inline-block px-3 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 font-bold text-xs shadow-2xs">
+                                Miễn
+                              </span>
+                            ) : (
+                              <span className="inline-block px-3 py-1 rounded-lg bg-slate-100 text-slate-800 font-black text-xs shadow-2xs">
+                                {item.session2Total.toFixed(1)}
+                              </span>
+                            )}
                           </td>
 
                           {/* BUỔI 3 (TB) - Hidden on mobile */}
                           <td className="py-3 px-3 text-center hidden md:table-cell">
-                            <span className="inline-block px-3 py-1 rounded-lg bg-slate-100 text-slate-800 font-black text-xs shadow-2xs">
-                              {item.session3Total.toFixed(1)}
-                            </span>
+                            {isS3Exempt ? (
+                              <span className="inline-block px-3 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/80 font-bold text-xs shadow-2xs">
+                                Miễn
+                              </span>
+                            ) : (
+                              <span className="inline-block px-3 py-1 rounded-lg bg-slate-100 text-slate-800 font-black text-xs shadow-2xs">
+                                {item.session3Total.toFixed(1)}
+                              </span>
+                            )}
                           </td>
 
                           {/* TRUNG BÌNH TUẦN */}
                           <td className="py-3 px-2 sm:px-3 text-center bg-blue-50/30">
-                            <span
-                              className={`inline-block px-2 sm:px-3 py-1 rounded-lg font-black text-xs ${
-                                item.avgScore >= 95
-                                  ? 'bg-emerald-100 text-emerald-900'
-                                  : item.avgScore >= 90
-                                  ? 'bg-blue-100 text-blue-900'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
-                            >
-                              {item.avgScore.toFixed(2)}
-                            </span>
+                            {isSelfStudyDisabled ? (
+                              <span className="inline-block px-2 sm:px-3 py-1 rounded-lg bg-slate-100 text-slate-400 font-bold text-xs" title="Tuần không tính thi đua">
+                                —
+                              </span>
+                            ) : (
+                              <span
+                                className={`inline-block px-2 sm:px-3 py-1 rounded-lg font-black text-xs ${
+                                  item.avgScore >= 95
+                                    ? 'bg-emerald-100 text-emerald-900'
+                                    : item.avgScore >= 90
+                                    ? 'bg-blue-100 text-blue-900'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                {item.avgScore.toFixed(2)}
+                              </span>
+                            )}
                           </td>
 
                           {/* HẠNG KHỐI */}
@@ -2282,8 +2227,9 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
               </table>
             </div>
 
-            {/* 2. BẢNG NHẬN XÉT CỦA GIÁO VIÊN TRỰC */}
-            <div className="space-y-4 pt-4">
+            {/* 2. BẢNG NHẬN XÉT CỦA GIÁO VIÊN TRỰC - Ẩn khi đã tắt thi đua tự học */}
+            {!isSelfStudyDisabled && (
+              <div className="space-y-4 pt-4">
               {/* Header toolbar card - Đóng khung thanh tiêu đề và bộ lọc theo yêu cầu */}
               <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-5 border border-slate-200/90 shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex items-start sm:items-center gap-3">
@@ -2649,6 +2595,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 </table>
               </div>
             </div>
+            )}
           </div>
         )
       ) : activeWeeks.length === 0 ? (
@@ -3311,7 +3258,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                 const t2 = sess.teacher2Score;
                 const t1Name = sess.teacher1Name || sess.teacher1 || t1?.teacherName || t1?.teacherUsername || 'Giáo viên 1';
                 const t2Name = sess.teacher2Name || sess.teacher2 || t2?.teacherName || t2?.teacherUsername || 'Giáo viên 2';
-                const isExempt = Boolean(sess.isExempt);
+                const isExempt = Boolean(sess.isExempt || isSelfStudyDisabled);
 
                 return (
                   <div key={idx} className={`rounded-2xl p-4 sm:p-5 border space-y-4 ${
