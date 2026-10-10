@@ -38,6 +38,7 @@ import {
   ClassWeeklySummary,
   SchoolInfo,
   SelfStudyScore,
+  SelfStudyConfig,
   UserSession,
   WeekInfo,
   isWeekFlagLocked,
@@ -51,6 +52,7 @@ interface WeeklyRankingViewProps {
   classes?: ClassItem[];
   selfStudyScores?: SelfStudyScore[];
   selfStudyEnabled?: boolean;
+  selfStudyConfig?: SelfStudyConfig;
   schoolInfo?: SchoolInfo;
   user?: UserSession | null;
   onSelectClass: (classId: string) => void;
@@ -63,6 +65,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
   classes = [],
   selfStudyScores = [],
   selfStudyEnabled = true,
+  selfStudyConfig,
   schoolInfo,
   user,
   onSelectClass,
@@ -163,6 +166,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
 
     const getSessionScoreAvg = (s?: any): number | null => {
       if (!s) return null;
+      if (s.isExempt) return null;
       let scoreGV1 = 100;
       let scoreGV2 = 100;
 
@@ -201,19 +205,30 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
 
     // Map self study scores with class info
     const mapped = classes.map((c) => {
+      const gradeNum = c.grade || (c.name.startsWith('10') ? 10 : c.name.startsWith('11') ? 11 : 12);
+      const groupConfig = selfStudyConfig?.groups?.find(
+        (g) => (g.grades && g.grades.includes(gradeNum)) || g.grade === gradeNum
+      );
+      const maxSessions = groupConfig?.sessionsPerWeek ?? 3;
+
       const scoreObj = selfStudyScores.find(
         (s) => s.classId === c.id && s.week === (weekInfo?.weekNumber || 1)
       );
-      const scoreVal = scoreObj?.score !== undefined ? scoreObj.score : 0;
-      const validSessions = Array.isArray(scoreObj?.sessions) ? scoreObj.sessions.slice(0, 3) : [];
+      const validSessions = Array.isArray(scoreObj?.sessions) ? scoreObj.sessions.slice(0, maxSessions) : [];
       const activeSessions = validSessions.filter((s) => !s.isExempt);
       const isExempt = Boolean(scoreObj?.isExempt) || (validSessions.length > 0 && activeSessions.length === 0);
-      const sessionsCount = validSessions.length > 0 ? validSessions.length : (scoreObj?.sessionsCount || 3);
       const attendedCount = isExempt
         ? 0
         : validSessions.length > 0
         ? activeSessions.length
-        : (scoreObj?.sessionsCount ?? 3);
+        : (scoreObj?.sessionsCount ?? maxSessions);
+      const sessionsCount = attendedCount;
+
+      let scoreVal = scoreObj?.score !== undefined ? scoreObj.score : 0;
+      if (scoreVal === 0 && activeSessions.length > 0 && !isExempt) {
+        const sum = activeSessions.reduce((acc, curr) => acc + (getSessionScoreAvg(curr) ?? 100), 0);
+        scoreVal = Math.round((sum / activeSessions.length) * 100) / 100;
+      }
 
       const session1 = scoreObj?.sessions?.[0];
       const session2 = scoreObj?.sessions?.[1];
@@ -226,23 +241,31 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
       return {
         classId: c.id,
         className: c.name,
-        grade: c.grade || (c.name.startsWith('10') ? 10 : c.name.startsWith('11') ? 11 : 12),
+        grade: gradeNum,
         group: c.group || 'Nhóm I',
         teacherName: c.homeroomTeacher || '',
-        score: scoreVal,
+        score: isExempt ? 0 : scoreVal,
         sessionsCount,
         attendedCount,
+        isExempt,
         session1Avg,
         session2Avg,
         session3Avg,
+        session1IsExempt: Boolean(session1?.isExempt),
+        session2IsExempt: Boolean(session2?.isExempt),
+        session3IsExempt: Boolean(session3?.isExempt),
         hasFlag: scoreObj?.hasFlag || false,
         disciplineRating: scoreObj?.disciplineRating || (scoreVal >= 90 ? 'Xuất sắc' : scoreVal >= 80 ? 'Tốt' : 'Khá'),
         note: scoreObj?.note || '',
       };
     });
 
-    // Sort by score descending
-    const sorted = mapped.sort((a, b) => b.score - a.score);
+    // Sort by score descending, exempt classes to bottom
+    const sorted = mapped.sort((a, b) => {
+      if (a.isExempt && !b.isExempt) return 1;
+      if (!a.isExempt && b.isExempt) return -1;
+      return b.score - a.score || a.className.localeCompare(b.className);
+    });
 
     // Filter
     return sorted.filter((item) => {
@@ -258,7 +281,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
       }
       return true;
     });
-  }, [classes, selfStudyScores, weekInfo, selectedFilter, searchQuery]);
+  }, [classes, selfStudyScores, weekInfo, selectedFilter, searchQuery, selfStudyConfig]);
 
   // Grouping for "Thi đua tự học": By Grades ("Khối 10", "Khối 11", "Khối 12")
   const selfStudyByGrade = useMemo(() => {
@@ -277,7 +300,11 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
     [10, 11, 12].forEach((g) => {
       const items = gradesMap.get(g) || [];
       if (items.length > 0) {
-        items.sort((a, b) => b.score - a.score);
+        items.sort((a, b) => {
+          if (a.isExempt && !b.isExempt) return 1;
+          if (!a.isExempt && b.isExempt) return -1;
+          return b.score - a.score || a.className.localeCompare(b.className);
+        });
         result.push({
           grade: g,
           gradeName: `Khối ${g}`,
@@ -289,7 +316,11 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
     // Include other grades if any
     gradesMap.forEach((items, g) => {
       if (![10, 11, 12].includes(g) && items.length > 0) {
-        items.sort((a, b) => b.score - a.score);
+        items.sort((a, b) => {
+          if (a.isExempt && !b.isExempt) return 1;
+          if (!a.isExempt && b.isExempt) return -1;
+          return b.score - a.score || a.className.localeCompare(b.className);
+        });
         result.push({
           grade: g,
           gradeName: `Khối ${g}`,
@@ -893,7 +924,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                             ĐIỂM TỰ HỌC
                           </div>
                           <div className="text-sm sm:text-base font-black font-mono text-white">
-                            {topClass.score.toFixed(2)}
+                            {topClass.isExempt ? '—' : topClass.score.toFixed(2)}
                           </div>
                         </div>
 
@@ -902,7 +933,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                             SỐ BUỔI TỰ HỌC
                           </div>
                           <div className="text-xs sm:text-sm font-black text-white font-mono">
-                            {topClass.sessionsCount || 3} buổi / tuần
+                            {topClass.isExempt ? 'Miễn' : `${topClass.attendedCount} buổi`}
                           </div>
                         </div>
                       </div>
@@ -932,7 +963,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
 
                         {gradeBlock.items.length > 0 && (
                           <div className="text-xs font-semibold text-slate-500 hidden sm:block">
-                            Hạng Nhất khối: <strong className="text-slate-800">{gradeBlock.items[0]?.className}</strong> ({gradeBlock.items[0]?.score.toFixed(2)}điểm)
+                            Hạng Nhất khối: <strong className="text-slate-800">{gradeBlock.items[0]?.className}</strong> ({gradeBlock.items[0]?.isExempt ? 'Miễn' : `${gradeBlock.items[0]?.score.toFixed(2)}điểm`})
                           </div>
                         )}
                       </div>
@@ -1016,22 +1047,34 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                                     </div>
                                   </td>
                                   <td className="py-3 px-3 text-center font-mono text-slate-700">
-                                    {item.session1Avg !== null && item.session1Avg !== undefined
-                                      ? item.session1Avg.toFixed(2)
-                                      : '-'}
+                                    {item.session1IsExempt ? (
+                                      <span className="font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded text-[10px]">Miễn</span>
+                                    ) : item.session1Avg !== null && item.session1Avg !== undefined ? (
+                                      item.session1Avg.toFixed(2)
+                                    ) : (
+                                      '-'
+                                    )}
                                   </td>
                                   <td className="py-3 px-3 text-center font-mono text-slate-700">
-                                    {item.session2Avg !== null && item.session2Avg !== undefined
-                                      ? item.session2Avg.toFixed(2)
-                                      : '-'}
+                                    {item.session2IsExempt ? (
+                                      <span className="font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded text-[10px]">Miễn</span>
+                                    ) : item.session2Avg !== null && item.session2Avg !== undefined ? (
+                                      item.session2Avg.toFixed(2)
+                                    ) : (
+                                      '-'
+                                    )}
                                   </td>
                                   <td className="py-3 px-3 text-center font-mono text-slate-700">
-                                    {item.session3Avg !== null && item.session3Avg !== undefined
-                                      ? item.session3Avg.toFixed(2)
-                                      : '-'}
+                                    {item.session3IsExempt ? (
+                                      <span className="font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded text-[10px]">Miễn</span>
+                                    ) : item.session3Avg !== null && item.session3Avg !== undefined ? (
+                                      item.session3Avg.toFixed(2)
+                                    ) : (
+                                      '-'
+                                    )}
                                   </td>
                                   <td className="py-3 px-4 text-center font-black text-[#00529C] font-mono text-sm">
-                                    {item.score.toFixed(2)}
+                                    {item.isExempt ? '—' : item.score.toFixed(2)}
                                   </td>
                                   <td className="py-3 px-3 text-center">
                                     <span

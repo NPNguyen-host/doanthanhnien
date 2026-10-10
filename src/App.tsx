@@ -697,6 +697,7 @@ export default function App() {
               classes={classes}
               selfStudyScores={selfStudyScores}
               selfStudyEnabled={isSelfStudyEnabled}
+              selfStudyConfig={selfStudyConfig}
               schoolInfo={schoolInfo}
               user={currentUser}
               onSelectClass={handleSelectClassDetail}
