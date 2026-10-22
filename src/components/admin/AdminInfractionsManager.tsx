@@ -74,10 +74,6 @@ export const AdminInfractionsManager: React.FC<AdminInfractionsManagerProps> = (
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isWeekLocked) {
-      setMsg({ type: 'error', text: `Tuần ${selectedWeek} đã bị khóa. Không thể thêm vi phạm mới.` });
-      return;
-    }
     setSaving(true);
     setMsg(null);
 
@@ -128,10 +124,6 @@ export const AdminInfractionsManager: React.FC<AdminInfractionsManagerProps> = (
   };
 
   const handleDelete = async (id: string, className: string) => {
-    if (isWeekLocked) {
-      alert(`Tuần ${selectedWeek} đã bị khóa trong Quản lý tuần học. Không thể xóa vi phạm.`);
-      return;
-    }
     if (!window.confirm(`Bạn có chắc chắn muốn xóa lượt vi phạm này của lớp ${className}?`)) return;
 
     try {
@@ -144,10 +136,6 @@ export const AdminInfractionsManager: React.FC<AdminInfractionsManagerProps> = (
   };
 
   const startEdit = (inf: InfractionRecord) => {
-    if (isWeekLocked) {
-      alert(`Tuần ${selectedWeek} đã bị khóa trong Quản lý tuần học. Không thể sửa vi phạm.`);
-      return;
-    }
     setEditingRecord(inf);
     setEditClassId(inf.classId);
     const isColl = inf.isCollective === true || inf.studentName === 'Tập thể Chi đoàn';
@@ -248,8 +236,8 @@ export const AdminInfractionsManager: React.FC<AdminInfractionsManagerProps> = (
         <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl flex items-center gap-3 text-xs font-bold text-amber-800">
           <Lock className="w-5 h-5 text-amber-600 shrink-0" />
           <div>
-            <div>Tuần {selectedWeek} đã bị KHÓA trong Quản lý tuần học.</div>
-            <div className="text-[11px] font-normal text-amber-700 mt-0.5">Không thể thêm mới, sửa hoặc xóa các vi phạm của tuần này.</div>
+            <div>Tuần {selectedWeek} đang KHÓA điểm thi đua dưới cờ.</div>
+            <div className="text-[11px] font-normal text-amber-700 mt-0.5">Với tư cách Quản trị viên (Admin), bạn có toàn quyền thêm mới, cập nhật hoặc xóa các vi phạm khi cần thiết.</div>
           </div>
         </div>
       )}
@@ -272,7 +260,7 @@ export const AdminInfractionsManager: React.FC<AdminInfractionsManagerProps> = (
       )}
 
       {/* Input Form Box */}
-      <div className={`bg-white p-6 rounded-3xl shadow-xs border border-blue-100 ${isWeekLocked ? 'opacity-70' : ''}`}>
+      <div className="bg-white p-6 rounded-3xl shadow-xs border border-blue-100">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b border-slate-200">
           <div>
             <h3 className="text-slate-900 text-base font-bold flex items-center gap-2">
@@ -286,13 +274,8 @@ export const AdminInfractionsManager: React.FC<AdminInfractionsManagerProps> = (
 
           <button
             type="button"
-            disabled={isWeekLocked}
             onClick={() => setIsExcelOpen(true)}
-            className={`font-bold text-xs py-2 px-3.5 rounded-xl shadow-xs transition-all flex items-center gap-2 ${
-              isWeekLocked
-                ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
-                : 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer'
-            }`}
+            className="font-bold text-xs py-2 px-3.5 rounded-xl shadow-xs transition-all flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4 text-emerald-200" />
             <span>Tải File Excel Lên</span>
@@ -300,7 +283,7 @@ export const AdminInfractionsManager: React.FC<AdminInfractionsManagerProps> = (
         </div>
 
         <form onSubmit={handleAdd} className="space-y-4">
-          <fieldset disabled={isWeekLocked}>
+          <fieldset>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             {/* 1. Chọn Chi đoàn */}
             <div>
@@ -419,15 +402,11 @@ export const AdminInfractionsManager: React.FC<AdminInfractionsManagerProps> = (
             <div className="flex items-end">
               <button
                 type="submit"
-                disabled={saving || isWeekLocked}
-                className={`w-full font-bold text-xs py-2.5 px-4 rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 ${
-                  isWeekLocked
-                    ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
-                    : 'bg-[#00529C] hover:bg-[#003E78] text-white active:scale-95 cursor-pointer'
-                }`}
+                disabled={saving}
+                className="w-full font-bold text-xs py-2.5 px-4 rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 bg-[#00529C] hover:bg-[#003E78] text-white active:scale-95 cursor-pointer disabled:opacity-75 min-h-[44px]"
               >
-                {isWeekLocked ? <Lock className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-                <span>{isWeekLocked ? 'Tuần Đã Bị Khóa' : 'Ghi Nhận Vi Phạm'}</span>
+                <Plus className="w-4 h-4" />
+                <span>{saving ? 'Đang lưu...' : 'Ghi Nhận Vi Phạm'}</span>
               </button>
             </div>
           </div>
@@ -698,26 +677,16 @@ export const AdminInfractionsManager: React.FC<AdminInfractionsManagerProps> = (
                       <td className="py-3 px-4 text-center">
                         <div className="flex items-center justify-center gap-1">
                           <button
-                            disabled={isWeekLocked}
                             onClick={() => startEdit(inf)}
-                            className={`p-1 rounded ${
-                              isWeekLocked
-                                ? 'text-slate-300 cursor-not-allowed'
-                                : 'text-stone-600 hover:text-stone-900 hover:bg-stone-100 cursor-pointer'
-                            }`}
-                            title={isWeekLocked ? 'Tuần đã bị khóa' : 'Sửa lượt vi phạm'}
+                            className="p-1 rounded text-stone-600 hover:text-stone-900 hover:bg-stone-100 cursor-pointer"
+                            title="Sửa lượt vi phạm"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
                           <button
-                            disabled={isWeekLocked}
                             onClick={() => handleDelete(inf.id, inf.classId)}
-                            className={`p-1 rounded ${
-                              isWeekLocked
-                                ? 'text-slate-300 cursor-not-allowed'
-                                : 'text-red-600 hover:text-red-800 hover:bg-red-50 cursor-pointer'
-                            }`}
-                            title={isWeekLocked ? 'Tuần đã bị khóa' : 'Xóa lượt vi phạm'}
+                            className="p-1 rounded text-red-600 hover:text-red-800 hover:bg-red-50 cursor-pointer"
+                            title="Xóa lượt vi phạm"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>

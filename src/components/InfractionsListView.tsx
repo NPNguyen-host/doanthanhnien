@@ -76,6 +76,9 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   // Form State (for adding new infractions)
+  const [modalWeek, setModalWeek] = useState<number>(() => {
+    return selectedWeek > 0 ? selectedWeek : (weeks[0]?.weekNumber || 7);
+  });
   const [classId, setClassId] = useState<string>(classes[0]?.id || '10A1');
   const [isCollective, setIsCollective] = useState<boolean>(false);
   const [studentName, setStudentName] = useState<string>('');
@@ -90,6 +93,9 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
 
   // Quick Absent Modal State
   const [isQuickAbsentModalOpen, setIsQuickAbsentModalOpen] = useState(false);
+  const [absentWeek, setAbsentWeek] = useState<number>(() => {
+    return selectedWeek > 0 ? selectedWeek : (weeks[0]?.weekNumber || 7);
+  });
   const [absentClassId, setAbsentClassId] = useState<string>(classes[0]?.id || '10A1');
   const [absentDate, setAbsentDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [absentType, setAbsentType] = useState<'CP' | 'KP'>('CP');
@@ -200,14 +206,50 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
     });
   }, [infractions, weekFilter, filterClass, filterCategory, searchQuery]);
 
-  const isCurrentWeekLocked = weeks.find((w) => w.weekNumber === selectedWeek)?.isLocked === true;
+  const targetWeekNum = useMemo(() => {
+    const num = Number(weekFilter);
+    if (!isNaN(num) && num > 0) return num;
+    return selectedWeek;
+  }, [weekFilter, selectedWeek]);
+
+  const isCurrentWeekLocked = useMemo(() => {
+    const w = weeks.find((x) => x.weekNumber === targetWeekNum);
+    return w ? (typeof w.isFlagLocked === 'boolean' ? w.isFlagLocked : !!w.isLocked) : false;
+  }, [weeks, targetWeekNum]);
+
+  const openAddModal = () => {
+    if (!user) {
+      if (onOpenLoginModal) onOpenLoginModal();
+      else setMsg({ type: 'error', text: 'Vui lòng đăng nhập để thêm lượt vi phạm mới!' });
+      return;
+    }
+    if (!hasViphamPerm) {
+      setMsg({ type: 'error', text: 'Tài khoản chưa có quyền thêm vi phạm!' });
+      return;
+    }
+    // Set default modal week: prefer selectedWeek if unlocked, otherwise pick latest unlocked week
+    const curWeekLocked = weeks.find((w) => w.weekNumber === selectedWeek)?.isLocked === true;
+    if (!curWeekLocked) {
+      setModalWeek(selectedWeek);
+    } else {
+      const unlocked = weeks.slice().reverse().find((w) => !w.isLocked);
+      setModalWeek(unlocked ? unlocked.weekNumber : selectedWeek);
+    }
+    setIsAddModalOpen(true);
+  };
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!hasViphamPerm || !token) return;
 
-    if (isCurrentWeekLocked) {
-      setMsg({ type: 'error', text: `Tuần ${selectedWeek} đã bị khóa trong Quản lý tuần học. Không thể thêm vi phạm.` });
+    const targetWeekInfo = weeks.find((w) => w.weekNumber === modalWeek);
+    const isTargetWeekLocked = targetWeekInfo?.isLocked === true;
+
+    if (!isAdmin && isTargetWeekLocked) {
+      setMsg({
+        type: 'error',
+        text: `Tuần ${modalWeek} đã bị khóa trong Quản lý tuần học. Vui lòng chọn tuần chưa khóa hoặc liên hệ Quản trị viên để mở khóa.`,
+      });
       return;
     }
 
@@ -232,7 +274,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
       }
 
       const record: Omit<InfractionRecord, 'id' | 'createdAt'> = {
-        week: selectedWeek,
+        week: modalWeek,
         date,
         classId,
         studentName: finalStudentName,
@@ -266,7 +308,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
       onRefreshData(updatedStore);
       setMsg({
         type: 'success',
-        text: `Đã ghi nhận vi phạm cho ${isCollective ? 'Tập thể Chi đoàn' : finalStudentName} (Lớp ${classId}) và lưu Supabase thành công!`,
+        text: `Đã ghi nhận vi phạm cho ${isCollective ? 'Tập thể Chi đoàn' : finalStudentName} (Lớp ${classId} - Tuần ${modalWeek}) thành công!`,
       });
       setNote('');
       setCustomStudentName('');
@@ -324,6 +366,22 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
   }, [classRosterStudents, studentSearchQuery]);
 
   const openQuickAbsentModal = () => {
+    if (!user) {
+      if (onOpenLoginModal) onOpenLoginModal();
+      else setMsg({ type: 'error', text: 'Vui lòng đăng nhập để nhập nhanh lượt vắng!' });
+      return;
+    }
+    if (!hasViphamPerm) {
+      setMsg({ type: 'error', text: 'Tài khoản chưa có quyền nhập lượt vắng!' });
+      return;
+    }
+    const curWeekLocked = weeks.find((w) => w.weekNumber === selectedWeek)?.isLocked === true;
+    if (!curWeekLocked) {
+      setAbsentWeek(selectedWeek);
+    } else {
+      const unlocked = weeks.slice().reverse().find((w) => !w.isLocked);
+      setAbsentWeek(unlocked ? unlocked.weekNumber : selectedWeek);
+    }
     setAbsentClassId(classId || classes[0]?.id || '10A1');
     setAbsentDate(new Date().toISOString().split('T')[0]);
     setAbsentType('CP');
@@ -375,11 +433,13 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
     e.preventDefault();
     if (!hasViphamPerm || !token) return;
 
-    if (isCurrentWeekLocked) {
-      setMsg({
-        type: 'error',
-        text: `Tuần ${selectedWeek} đã bị khóa trong Quản lý tuần học. Không thể nhập lượt vắng.`,
-      });
+    const targetWeekInfo = weeks.find((w) => w.weekNumber === absentWeek);
+    const isAbsentWeekLocked = targetWeekInfo?.isLocked === true;
+
+    if (!isAdmin && isAbsentWeekLocked) {
+      setAbsentModalError(
+        `Tuần ${absentWeek} đã bị khóa trong Quản lý tuần học. Vui lòng chọn tuần chưa khóa hoặc liên hệ Quản trị viên để mở khóa.`
+      );
       return;
     }
 
@@ -435,7 +495,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
 
       const records: Omit<InfractionRecord, 'id' | 'createdAt'>[] = selectedStudentNames.map(
         (sName) => ({
-          week: selectedWeek,
+          week: absentWeek,
           date: absentDate,
           classId: absentClassId,
           studentName: sName,
@@ -474,7 +534,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
       onRefreshData(updatedStore);
       setMsg({
         type: 'success',
-        text: `Đã ghi nhận thành công ${records.length} lượt ${targetCat.name} cho Chi đoàn ${absentClassId} (Tuần ${selectedWeek}) và lưu Supabase thành công!`,
+        text: `Đã ghi nhận thành công ${records.length} lượt ${targetCat.name} cho Chi đoàn ${absentClassId} (Tuần ${absentWeek})!`,
       });
       setIsQuickAbsentModalOpen(false);
       setSelectedStudentNames([]);
@@ -490,7 +550,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
   const handleDelete = async (id: string, className: string, infWeek: number) => {
     if (!hasViphamPerm || !token) return;
     const isWeekLocked = weeks.find((w) => w.weekNumber === infWeek)?.isLocked === true;
-    if (isWeekLocked) {
+    if (!isAdmin && isWeekLocked) {
       setMsg({ type: 'error', text: `Tuần ${infWeek} đã bị khóa trong Quản lý tuần học. Không thể xóa vi phạm.` });
       return;
     }
@@ -513,7 +573,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
 
   const startEdit = (inf: InfractionRecord) => {
     const isWeekLocked = weeks.find((w) => w.weekNumber === inf.week)?.isLocked === true;
-    if (isWeekLocked) {
+    if (!isAdmin && isWeekLocked) {
       setMsg({ type: 'error', text: `Tuần ${inf.week} đã bị khóa trong Quản lý tuần học. Không thể sửa vi phạm.` });
       return;
     }
@@ -559,7 +619,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
     e.preventDefault();
     if (!editingRecord || !hasViphamPerm || !token) return;
     const isWeekLocked = weeks.find((w) => w.weekNumber === editingRecord.week)?.isLocked === true;
-    if (isWeekLocked) {
+    if (!isAdmin && isWeekLocked) {
       setMsg({ type: 'error', text: `Tuần ${editingRecord.week} đã bị khóa trong Quản lý tuần học. Không thể lưu chỉnh sửa.` });
       return;
     }
@@ -662,7 +722,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                   Tài khoản: <strong className="text-amber-300 font-mono">{user?.fullName || user?.username}</strong> • Ghi nhận & Quản lý các lượt vi phạm
                 </span>
               ) : (
-                <span>Tra cứu tất cả các lượt vi phạm nề nếp thi đua được ghi nhận</span>
+                <span>Tổng hợp vi phạm được ghi nhận</span>
               )}
             </p>
           </div>
@@ -671,40 +731,34 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
         {/* Login notice or User status */}
         <div className="flex items-center gap-3">
           {!user ? (
-            <div className="bg-white/10 px-3.5 py-2.5 rounded-2xl border border-white/20 flex items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={onOpenLoginModal}
+              className="bg-white/10 hover:bg-white/20 px-3.5 py-2.5 rounded-2xl border border-white/20 flex items-center gap-2 text-xs font-semibold cursor-pointer transition-all active:scale-95 text-blue-100"
+              title="Nhấn để đăng nhập vào hệ thống"
+            >
               <Lock className="w-4 h-4 text-amber-300 shrink-0" />
-              <span className="text-blue-100 font-medium">Đăng nhập để thêm/sửa</span>
-            </div>
+              <span>Đăng nhập để thêm/sửa</span>
+            </button>
           ) : !hasViphamPerm ? (
             <div className="bg-amber-500/20 px-4 py-2 rounded-2xl border border-amber-300/30 text-xs font-semibold text-amber-200">
               Tài khoản chưa có quyền nhập vi phạm (Chế độ Xem)
             </div>
           ) : isCurrentWeekLocked ? (
-            <div className="bg-slate-900/80 px-4 py-2.5 rounded-2xl border border-slate-600 text-xs font-bold text-slate-300 flex items-center gap-2 shrink-0">
-              <Lock className="w-4 h-4 text-amber-400" />
-              <span>Tuần {selectedWeek} đã khóa</span>
+            <div
+              className="bg-slate-900/80 px-4 py-2.5 rounded-2xl border border-slate-600 text-xs font-bold text-slate-300 flex items-center gap-2 shrink-0 shadow-xs"
+              title={`Tuần ${targetWeekNum} đã bị khóa trong Quản lý tuần học. Không thể thêm mới vi phạm hoặc lượt vắng.`}
+            >
+              <Lock className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Tuần {targetWeekNum} đã khóa</span>
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => {
-                  if (!user) {
-                    if (onOpenLoginModal) onOpenLoginModal();
-                    else setMsg({ type: 'error', text: 'Vui lòng đăng nhập để thêm lượt vi phạm mới!' });
-                    return;
-                  }
-                  if (!hasViphamPerm) {
-                    setMsg({ type: 'error', text: 'Tài khoản chưa có quyền thêm vi phạm!' });
-                    return;
-                  }
-                  if (isCurrentWeekLocked) {
-                    setMsg({ type: 'error', text: `Tuần ${selectedWeek} đã bị khóa trong Quản lý tuần học. Không thể thêm mới vi phạm!` });
-                    return;
-                  }
-                  setIsAddModalOpen(true);
-                }}
+                onClick={openAddModal}
                 className="bg-amber-500 hover:bg-amber-400 text-slate-950 px-4 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-all shadow-sm active:scale-95 shrink-0"
+                title="Ghi nhận lượt vi phạm mới"
               >
                 <Plus className="w-4 h-4 text-slate-950 stroke-[2.5]" />
                 <span>Thêm mới Vi phạm</span>
@@ -712,22 +766,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
 
               <button
                 type="button"
-                onClick={() => {
-                  if (!user) {
-                    if (onOpenLoginModal) onOpenLoginModal();
-                    else setMsg({ type: 'error', text: 'Vui lòng đăng nhập để nhập nhanh lượt vắng!' });
-                    return;
-                  }
-                  if (!hasViphamPerm) {
-                    setMsg({ type: 'error', text: 'Tài khoản chưa có quyền nhập lượt vắng!' });
-                    return;
-                  }
-                  if (isCurrentWeekLocked) {
-                    setMsg({ type: 'error', text: `Tuần ${selectedWeek} đã bị khóa trong Quản lý tuần học. Không thể nhập lượt vắng!` });
-                    return;
-                  }
-                  openQuickAbsentModal();
-                }}
+                onClick={openQuickAbsentModal}
                 className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 px-4 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-all shadow-sm active:scale-95 shrink-0"
                 title="Nhập nhanh lượt vắng cho nhiều học sinh (Vắng CP / Vắng KP)"
               >
@@ -784,10 +823,13 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                 </div>
                 <div>
                   <h3 className="text-slate-900 text-base font-extrabold flex items-center gap-2">
-                    <span>NHẬP LƯỢT VI PHẠM MỚI (TUẦN {selectedWeek})</span>
+                    <span>NHẬP LƯỢT VI PHẠM MỚI</span>
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-[#00529C] border border-blue-200">
+                      TUẦN {modalWeek}
+                    </span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Chọn Chi đoàn, chọn Học sinh vi phạm (hoặc vi phạm tập thể), chọn Lỗi vi phạm và nhập Ghi chú.
+                    Chọn Tuần học, Chi đoàn, Học sinh vi phạm (hoặc vi phạm tập thể), Lỗi vi phạm và nhập Ghi chú.
                   </p>
                 </div>
               </div>
@@ -824,7 +866,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                   onClick={() => {
                     if (!saving) setIsAddModalOpen(false);
                   }}
-                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-50"
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors disabled:opacity-50 cursor-pointer"
                   title="Đóng hộp thoại"
                 >
                   <X className="w-5 h-5" />
@@ -840,12 +882,51 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
               </div>
             )}
 
+            {/* Week locked warning if applicable */}
+            {weeks.find((w) => w.weekNumber === modalWeek)?.isLocked && (
+              <div
+                className={`mb-4 p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2.5 border ${
+                  isAdmin
+                    ? 'bg-amber-50 text-amber-900 border-amber-200'
+                    : 'bg-red-50 text-red-800 border-red-200'
+                }`}
+              >
+                <Lock className={`w-4 h-4 shrink-0 ${isAdmin ? 'text-amber-600' : 'text-red-600'}`} />
+                <span>
+                  {isAdmin
+                    ? `Lưu ý: Tuần ${modalWeek} đã bị khóa điểm thi đua dưới cờ. Với vai trò Quản trị viên (Admin), bạn vẫn có thể thêm/điều chỉnh vi phạm.`
+                    : `Tuần ${modalWeek} đã bị khóa trong Quản lý tuần học. Vui lòng chọn tuần chưa khóa (như Tuần 7) hoặc liên hệ Quản trị viên để mở khóa.`}
+                </span>
+              </div>
+            )}
+
             {/* Form */}
             <form onSubmit={handleAdd} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-                {/* 1. Chọn Chi đoàn */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+                {/* 1. Chọn Tuần học */}
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">1. Chọn Chi đoàn</label>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    1. Chọn Tuần học <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={modalWeek}
+                    onChange={(e) => setModalWeek(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00529C]"
+                  >
+                    {weeks.map((w) => {
+                      const locked = w.isLocked === true;
+                      return (
+                        <option key={w.weekNumber} value={w.weekNumber}>
+                          Tuần {w.weekNumber} {locked ? '🔒 (Đã khóa)' : '🔓 (Mở)'}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* 2. Chọn Chi đoàn */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">2. Chọn Chi đoàn</label>
                   <select
                     value={classId}
                     onChange={(e) => setClassId(e.target.value)}
@@ -859,12 +940,12 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                   </select>
                 </div>
 
-                {/* 2. Chọn Họ tên Học sinh vi phạm hoặc Tích tập thể */}
+                {/* 3. Chọn Họ tên Học sinh vi phạm hoặc Tích tập thể */}
                 <div className="sm:col-span-2 bg-slate-50 p-2.5 rounded-2xl border border-slate-200">
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
                       <User className="w-3.5 h-3.5 text-[#00529C]" />
-                      <span>2. Họ tên Học sinh vi phạm</span>
+                      <span>3. Họ tên Học sinh vi phạm</span>
                     </label>
                     <label className="inline-flex items-center gap-1.5 cursor-pointer bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors">
                       <input
@@ -873,7 +954,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                         onChange={(e) => setIsCollective(e.target.checked)}
                         className="w-3.5 h-3.5 accent-amber-600 rounded cursor-pointer"
                       />
-                      <span>Vi phạm của Tập thể Chi đoàn</span>
+                      <span>Vi phạm Tập thể</span>
                     </label>
                   </div>
 
@@ -914,9 +995,9 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                   )}
                 </div>
 
-                {/* 3. Ngày vi phạm */}
+                {/* 4. Ngày vi phạm */}
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">3. Ngày vi phạm</label>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">4. Ngày vi phạm</label>
                   <input
                     type="date"
                     required
@@ -926,9 +1007,9 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                   />
                 </div>
 
-                {/* 4. Chọn Lỗi vi phạm */}
+                {/* 5. Chọn Lỗi vi phạm */}
                 <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">4. Lỗi vi phạm</label>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">5. Lỗi vi phạm</label>
                   <select
                     value={categoryId}
                     onChange={(e) => setCategoryId(e.target.value)}
@@ -944,9 +1025,9 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-4 lg:grid-cols-6 gap-4 pt-2">
-                {/* 5. Ghi chú (Full width remaining) */}
+                {/* 6. Ghi chú (Full width remaining) */}
                 <div className="sm:col-span-3 lg:col-span-5">
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">5. Ghi chú chi tiết</label>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">6. Ghi chú chi tiết</label>
                   <input
                     type="text"
                     placeholder="Nhập ghi chú (ví dụ: Tiết 2 môn Toán, tái phạm lần 2...)"
@@ -960,11 +1041,11 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                 <div className="flex items-end">
                   <button
                     type="submit"
-                    disabled={saving}
-                    className="w-full bg-[#00529C] hover:bg-[#003E78] text-white font-bold text-xs py-2.5 px-4 rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-75 min-h-[44px]"
+                    disabled={saving || (!isAdmin && weeks.find((w) => w.weekNumber === modalWeek)?.isLocked === true)}
+                    className="w-full bg-[#00529C] hover:bg-[#003E78] text-white font-bold text-xs py-2.5 px-4 rounded-xl shadow-xs active:scale-95 transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed min-h-[44px]"
                   >
                     {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-                    <span>{saving ? 'Đang lưu, vui lòng chờ...' : 'Lưu'}</span>
+                    <span>{saving ? 'Đang lưu...' : 'Lưu Vi phạm'}</span>
                   </button>
                 </div>
               </div>
@@ -995,7 +1076,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                   <h3 className="text-base md:text-lg font-black text-slate-900 flex items-center gap-2">
                     <span>NHẬP NHANH LƯỢT VẮNG</span>
                     <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
-                      TUẦN {selectedWeek}
+                      TUẦN {absentWeek}
                     </span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -1024,6 +1105,24 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
               </div>
             )}
 
+            {/* Week locked warning if applicable */}
+            {weeks.find((w) => w.weekNumber === absentWeek)?.isLocked && (
+              <div
+                className={`mb-4 p-3.5 rounded-2xl text-xs font-semibold flex items-center gap-2.5 border shrink-0 ${
+                  isAdmin
+                    ? 'bg-amber-50 text-amber-900 border-amber-200'
+                    : 'bg-red-50 text-red-800 border-red-200'
+                }`}
+              >
+                <Lock className={`w-4 h-4 shrink-0 ${isAdmin ? 'text-amber-600' : 'text-red-600'}`} />
+                <span>
+                  {isAdmin
+                    ? `Lưu ý: Tuần ${absentWeek} đã bị khóa điểm thi đua dưới cờ. Với vai trò Quản trị viên (Admin), bạn vẫn có thể thêm/điều chỉnh lượt vắng.`
+                    : `Tuần ${absentWeek} đã bị khóa trong Quản lý tuần học. Vui lòng chọn tuần chưa khóa (như Tuần 7) hoặc liên hệ Quản trị viên để mở khóa.`}
+                </span>
+              </div>
+            )}
+
             {/* Error in modal if any */}
             {absentModalError && (
               <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-semibold flex items-center gap-2 shrink-0">
@@ -1034,12 +1133,33 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
 
             {/* Modal Form Scrollable Body */}
             <form onSubmit={handleSaveQuickAbsent} className="flex-1 overflow-y-auto pr-1 space-y-4">
-              {/* Row 1: Chi đoàn, Ngày vắng, và Phân loại vắng */}
+              {/* Row 1: Tuần học, Chi đoàn, Ngày vắng, và Phân loại vắng */}
               <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-                {/* 1. Chọn Chi đoàn */}
-                <div className="md:col-span-4">
+                {/* 1. Chọn Tuần học */}
+                <div className="md:col-span-3">
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    1. Chọn Chi đoàn
+                    1. Tuần học <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    value={absentWeek}
+                    onChange={(e) => setAbsentWeek(Number(e.target.value))}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                  >
+                    {weeks.map((w) => {
+                      const locked = w.isLocked === true;
+                      return (
+                        <option key={w.weekNumber} value={w.weekNumber}>
+                          Tuần {w.weekNumber} {locked ? '🔒 (Đã khóa)' : '🔓 (Mở)'}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                {/* 2. Chọn Chi đoàn */}
+                <div className="md:col-span-3">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    2. Chọn Chi đoàn
                   </label>
                   <select
                     value={absentClassId}
@@ -1048,16 +1168,16 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                   >
                     {sortedClasses.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.name} {c.group ? `(${c.group})` : ''} - GV: {c.homeroomTeacher || 'Chưa cập nhật'}
+                        {c.name} {c.group ? `(${c.group})` : ''}
                       </option>
                     ))}
                   </select>
                 </div>
 
-                {/* 2. Ngày vắng */}
+                {/* 3. Ngày vắng */}
                 <div className="md:col-span-3">
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    2. Ngày vắng
+                    3. Ngày vắng
                   </label>
                   <input
                     type="date"
@@ -1068,10 +1188,10 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                   />
                 </div>
 
-                {/* 3. Phân loại Vắng (CP vs KP) */}
-                <div className="md:col-span-5">
+                {/* 4. Phân loại Vắng (CP vs KP) */}
+                <div className="md:col-span-3">
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    3. Hình thức vắng
+                    4. Hình thức vắng
                   </label>
                   <div className="grid grid-cols-2 gap-2">
                     <button
@@ -1334,11 +1454,17 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                   </button>
                   <button
                     type="submit"
-                    disabled={savingAbsent || selectedStudentNames.length === 0}
-                    className={`px-5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs cursor-pointer min-h-[44px] ${
-                      savingAbsent || selectedStudentNames.length === 0
+                    disabled={
+                      savingAbsent ||
+                      selectedStudentNames.length === 0 ||
+                      (!isAdmin && weeks.find((w) => w.weekNumber === absentWeek)?.isLocked === true)
+                    }
+                    className={`px-5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-all shadow-xs min-h-[44px] ${
+                      savingAbsent ||
+                      selectedStudentNames.length === 0 ||
+                      (!isAdmin && weeks.find((w) => w.weekNumber === absentWeek)?.isLocked === true)
                         ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                        : 'bg-emerald-600 hover:bg-emerald-700 text-white active:scale-95'
+                        : 'bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer active:scale-95'
                     }`}
                   >
                     {savingAbsent ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserCheck className="w-4 h-4" />}
@@ -1725,7 +1851,8 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                       {hasViphamPerm && (
                         <td className="py-3 px-4 text-center">
                           {(() => {
-                            const isInfWeekLocked = weeks.find((w) => w.weekNumber === inf.week)?.isLocked === true;
+                            const w = weeks.find((x) => x.weekNumber === inf.week);
+                            const isInfWeekLocked = w ? (typeof w.isFlagLocked === 'boolean' ? w.isFlagLocked : !!w.isLocked) : false;
                             if (isInfWeekLocked) {
                               return (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-slate-400 text-[10px] font-bold" title={`Tuần ${inf.week} đã bị khóa`}>

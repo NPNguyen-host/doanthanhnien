@@ -1282,10 +1282,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div>
                 <h3 className="text-sm font-black text-slate-900 flex items-center gap-2 uppercase tracking-wide">
                   <Award className="w-4 h-4 text-[#1976D2]" />
-                  <span>BẢNG TỔNG HỢP ĐIỂM THI ĐUA TUẦN {selectedWeek}</span>
+                  <span>BẢNG ĐIỂM THI ĐUA TUẦN {selectedWeek}</span>
                 </h3>
                 <p className="text-[11px] text-slate-500">
-                  Nhấp vào tên Chi đoàn để mở trang tra cứu thông tin chi tiết
+                  Nhấp vào tên Chi đoàn để xem thông tin chi tiết
                 </p>
               </div>
               <span className="text-xs font-black text-[#1976D2] bg-blue-50 px-2.5 py-1 rounded-full border border-blue-200">
@@ -1581,7 +1581,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="flex items-center gap-2">
                     <Medal className="w-4 h-4 text-amber-600" />
                     <h4 className="text-xs sm:text-sm font-black text-slate-800 uppercase tracking-tight">
-                      TOP CHI ĐOÀN TỰ HỌC XUẤT SẮC TUẦN {selectedWeek}
+                      BẢNG ĐIỂM THI ĐUA TUẦN {selectedWeek}
                     </h4>
                   </div>
                   {!isSelfStudyLocked && canViewSelfStudyResults ? (
