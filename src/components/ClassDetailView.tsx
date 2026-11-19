@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Award,
   Flag,
@@ -7,19 +7,31 @@ import {
   TrendingUp,
   AlertTriangle,
   CheckCircle,
+  CheckCircle2,
+  AlertCircle,
   Search,
   Filter,
   X,
   ChevronDown,
+  ChevronRight,
   RotateCcw,
   BookOpen,
   Sparkles,
   Layers,
   ArrowUpDown,
-  FileText
+  FileText,
+  Eye,
+  Loader2,
+  Copy,
+  Check,
+  ShieldAlert,
+  Clock,
+  Calendar,
 } from 'lucide-react';
+import ReactMarkdown from 'react-markdown';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { ClassItem, InfractionRecord, WeekInfo, ClassWeeklySummary, InfractionCategory } from '../types';
+import { apiSuggestMeasures, StudentAttentionProfile } from '../services/api';
 
 interface ClassDetailViewProps {
   classes: ClassItem[];
@@ -50,6 +62,24 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortBy, setSortBy] = useState<'rank' | 'name' | 'score' | 'infractions'>('rank');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  // Attention Box States (Học sinh cần chú ý)
+  const [attentionGroupFilter, setAttentionGroupFilter] = useState<'ALL' | 'ABSENT' | 'DISCIPLINE'>('ALL');
+  const [selectedStudentHistory, setSelectedStudentHistory] = useState<string | null>(null);
+
+  // AI Modal States (Đề xuất biện pháp sư phạm cho GVCN)
+  const [aiModalOpen, setAiModalOpen] = useState<boolean>(false);
+  const [aiProfile, setAiProfile] = useState<StudentAttentionProfile | null>(null);
+  const [aiAdvice, setAiAdvice] = useState<string>('');
+  const [aiLoading, setAiLoading] = useState<boolean>(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [copiedSuccess, setCopiedSuccess] = useState<boolean>(false);
+
+  // Reset student history filter when class selection changes
+  useEffect(() => {
+    setSelectedStudentHistory(null);
+    setAttentionGroupFilter('ALL');
+  }, [selectedClassId]);
 
   // Currently selected class object (undefined if 'ALL')
   const currentClass = useMemo(() => {
@@ -134,6 +164,8 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
     setSelectedGrade('');
     setSelectedCategoryFilter('');
     setSearchQuery('');
+    setSelectedStudentHistory(null);
+    setAttentionGroupFilter('ALL');
   };
 
   // Filtered Summaries for "All Classes" View
@@ -192,6 +224,11 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
       // 1. Class filter
       if (selectedClassId !== 'ALL' && selectedClassId !== '' && inf.classId !== selectedClassId) return false;
 
+      // 1b. Specific student history filter (from Attention Box)
+      if (selectedStudentHistory) {
+        if (inf.studentName !== selectedStudentHistory) return false;
+      }
+
       // 2. Grade filter
       if (selectedGrade !== '' && selectedGrade !== 'ALL') {
         const classObj = classes.find((c) => c.id === inf.classId);
@@ -222,7 +259,7 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
 
       return true;
     });
-  }, [infractions, selectedClassId, selectedGrade, selectedCategoryFilter, searchQuery, classes]);
+  }, [infractions, selectedClassId, selectedStudentHistory, selectedGrade, selectedCategoryFilter, searchQuery, classes]);
 
   // Trend Data for single class chart
   const trendData = useMemo(() => {
@@ -240,6 +277,258 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
       };
     });
   }, [currentClass, weeks, allSummariesPerWeek]);
+
+  // Cumulative Semester Range ("Cả học kỳ" - xét lũy kế cả kỳ)
+  const semesterInfo = useMemo(() => {
+    if (selectedWeek > 18) {
+      return {
+        term: 2,
+        name: 'Học kỳ II',
+        minWeek: 19,
+        maxWeek: 35,
+        label: 'Học kỳ II (Tuần 19 - 35)',
+      };
+    }
+    return {
+      term: 1,
+      name: 'Học kỳ I',
+      minWeek: 1,
+      maxWeek: 18,
+      label: 'Học kỳ I (Tuần 1 - 18)',
+    };
+  }, [selectedWeek]);
+
+  // HỌC SINH CẦN CHÚ Ý (Lũy kế cả học kỳ cho Chi đoàn đang chọn)
+  const attentionStudents = useMemo(() => {
+    if (!currentClass) return [];
+
+    // Filter infractions for this class across the whole semester
+    const classSemInfractions = infractions.filter((inf) => {
+      if (inf.classId !== currentClass.id) return false;
+      if (inf.week < semesterInfo.minWeek || inf.week > semesterInfo.maxWeek) return false;
+      if (inf.isCollective) return false;
+      const sName = (inf.studentName || '').trim();
+      if (!sName || sName === 'Tập thể Chi đoàn' || sName.toLowerCase().includes('tập thể')) return false;
+      return true;
+    });
+
+    // Group infractions by student
+    const studentMap = new Map<
+      string,
+      {
+        studentName: string;
+        absentCP: number;
+        absentKP: number;
+        totalAbsent: number;
+        disciplineCount: number;
+        disciplinePenalty: number;
+        totalPenalty: number;
+        categoryCounts: Record<string, number>;
+        weeksSet: Set<number>;
+      }
+    >();
+
+    for (const inf of classSemInfractions) {
+      const sName = inf.studentName.trim();
+      let entry = studentMap.get(sName);
+      if (!entry) {
+        entry = {
+          studentName: sName,
+          absentCP: 0,
+          absentKP: 0,
+          totalAbsent: 0,
+          disciplineCount: 0,
+          disciplinePenalty: 0,
+          totalPenalty: 0,
+          categoryCounts: {},
+          weeksSet: new Set<number>(),
+        };
+        studentMap.set(sName, entry);
+      }
+
+      const catName = inf.categoryName || '';
+      const catNameLower = catName.toLowerCase();
+      const catId = inf.categoryId || '';
+      const qty = inf.quantity || 1;
+      const penalty = inf.totalPenalty || 0;
+
+      // Check if absent
+      const isCP =
+        catId === 'CAT_19' ||
+        catId === 'VANG_CP' ||
+        catNameLower.includes('vắng cp') ||
+        catNameLower.includes('có phép') ||
+        catNameLower.includes('vắng có phép');
+
+      const isKP =
+        catId === 'CAT_20' ||
+        catId === 'VANG_KP' ||
+        catNameLower.includes('vắng kp') ||
+        catNameLower.includes('không phép') ||
+        catNameLower.includes('vắng không phép');
+
+      const isGeneralAbsent = catNameLower.includes('vắng');
+
+      if (isCP) {
+        entry.absentCP += qty;
+        entry.totalAbsent += qty;
+      } else if (isKP) {
+        entry.absentKP += qty;
+        entry.totalAbsent += qty;
+      } else if (isGeneralAbsent) {
+        if (inf.note && inf.note.toLowerCase().includes('không phép')) {
+          entry.absentKP += qty;
+        } else {
+          entry.absentCP += qty;
+        }
+        entry.totalAbsent += qty;
+      } else {
+        entry.disciplineCount += qty;
+        entry.disciplinePenalty += penalty;
+      }
+
+      entry.totalPenalty += penalty;
+      entry.categoryCounts[catName] = (entry.categoryCounts[catName] || 0) + qty;
+      entry.weeksSet.add(inf.week);
+    }
+
+    // Filter students matching criteria
+    const result: Array<{
+      studentName: string;
+      absentCP: number;
+      absentKP: number;
+      totalAbsent: number;
+      isHighAlert: boolean;
+      isFrequentAbsent: boolean;
+      isFrequentViolator: boolean;
+      disciplineCount: number;
+      disciplinePenalty: number;
+      totalPenalty: number;
+      frequentIssuesSummary: string;
+      weeks: number[];
+      topIssues: Array<{ name: string; count: number }>;
+    }> = [];
+
+    studentMap.forEach((entry) => {
+      // 1. Thường xuyên vắng: Chỉ hiện cảnh báo khi tổng lượt vắng từ 45 lượt trở lên (không cảnh báo cao khi vắng KP < 45 lượt)
+      const isFrequentAbsent = entry.totalAbsent >= 45;
+      const isHighAlert = entry.totalAbsent >= 45;
+
+      // 2. Thường xuyên vi phạm:
+      // Thống kê các lỗi nề nếp cùng tổng điểm trừ. Cảnh báo khi tổng điểm trừ là 5 điểm (hoặc từ 5 điểm trở lên)
+      const isFrequentViolator = entry.disciplinePenalty >= 5 || entry.totalPenalty >= 5;
+
+      if (isFrequentAbsent || isFrequentViolator) {
+        const sortedCats = Object.entries(entry.categoryCounts)
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 3)
+          .map(([name, count]) => ({ name, count }));
+
+        const sortedWeeks = Array.from(entry.weeksSet).sort((a, b) => a - b);
+        const issuesText = sortedCats.map((c) => `${c.name} (${c.count})`).join(', ');
+        const weeksText = sortedWeeks.length > 0 ? ` - Tuần: ${sortedWeeks.join(', ')}` : '';
+        const frequentIssuesSummary = `${issuesText}${weeksText}`;
+
+        result.push({
+          studentName: entry.studentName,
+          absentCP: entry.absentCP,
+          absentKP: entry.absentKP,
+          totalAbsent: entry.totalAbsent,
+          isHighAlert,
+          isFrequentAbsent,
+          isFrequentViolator,
+          disciplineCount: entry.disciplineCount,
+          disciplinePenalty: Number(entry.disciplinePenalty.toFixed(2)),
+          totalPenalty: Number(entry.totalPenalty.toFixed(2)),
+          frequentIssuesSummary,
+          weeks: sortedWeeks,
+          topIssues: sortedCats,
+        });
+      }
+    });
+
+    // Sort order: Cảnh báo cao lên trước -> tổng điểm trừ cao nhất -> tổng lượt vắng cao nhất
+    return result.sort((a, b) => {
+      if (a.isHighAlert && !b.isHighAlert) return -1;
+      if (!a.isHighAlert && b.isHighAlert) return 1;
+      if (b.totalPenalty !== a.totalPenalty) return b.totalPenalty - a.totalPenalty;
+      return b.totalAbsent - a.totalAbsent;
+    });
+  }, [currentClass, semesterInfo, infractions]);
+
+  // Filtered by sub-group inside the box
+  const filteredAttentionStudents = useMemo(() => {
+    if (attentionGroupFilter === 'ABSENT') {
+      return attentionStudents.filter((s) => s.isFrequentAbsent);
+    }
+    if (attentionGroupFilter === 'DISCIPLINE') {
+      return attentionStudents.filter((s) => s.isFrequentViolator);
+    }
+    return attentionStudents;
+  }, [attentionStudents, attentionGroupFilter]);
+
+  // Count per group
+  const countAll = attentionStudents.length;
+  const countAbsent = attentionStudents.filter((s) => s.isFrequentAbsent).length;
+  const countViolator = attentionStudents.filter((s) => s.isFrequentViolator).length;
+
+  // Interaction: Xem lịch sử vi phạm học sinh
+  const handleViewStudentHistory = (studentName: string) => {
+    setSelectedStudentHistory(studentName);
+    setTimeout(() => {
+      const el = document.getElementById('infraction-log-table');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 80);
+  };
+
+  // Interaction: Mở AI Đề xuất biện pháp sư phạm
+  const handleOpenAiAdvice = async (student: (typeof attentionStudents)[0]) => {
+    if (!currentClass) return;
+
+    const profile: StudentAttentionProfile = {
+      studentName: student.studentName,
+      className: currentClass.name,
+      grade: currentClass.grade,
+      homeroomTeacher: currentClass.homeroomTeacher,
+      absentCP: student.absentCP,
+      absentKP: student.absentKP,
+      totalAbsent: student.totalAbsent,
+      isHighAlertAbsent: student.isHighAlert,
+      disciplinePenalty: student.disciplinePenalty,
+      totalPenalty: student.totalPenalty,
+      weeks: student.weeks,
+      frequentIssuesSummary: student.frequentIssuesSummary,
+    };
+
+    setAiProfile(profile);
+    setAiModalOpen(true);
+    setAiLoading(true);
+    setAiError(null);
+    setAiAdvice('');
+    setCopiedSuccess(false);
+
+    try {
+      const res = await apiSuggestMeasures(profile);
+      if (res && res.advice) {
+        setAiAdvice(res.advice);
+      } else {
+        throw new Error('Không nhận được nội dung phản hồi từ máy chủ');
+      }
+    } catch (err: any) {
+      setAiError(err.message || 'Lỗi kết nối với AI');
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const handleCopyAdvice = () => {
+    if (!aiAdvice) return;
+    navigator.clipboard.writeText(aiAdvice);
+    setCopiedSuccess(true);
+    setTimeout(() => setCopiedSuccess(false), 2500);
+  };
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
@@ -547,6 +836,171 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                 </div>
               </div>
             )}
+
+            {/* Box: HỌC SINH CẦN CHÚ Ý */}
+            <div className="bg-white p-6 rounded-3xl shadow-xs border border-blue-100 space-y-4">
+              {/* Box Header */}
+              <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <div className="p-1.5 bg-amber-50 rounded-xl border border-amber-200">
+                    <ShieldAlert className="w-4 h-4 text-amber-600" />
+                  </div>
+                  <h3 className="text-sm font-extrabold text-slate-900 uppercase tracking-tight">
+                    HỌC SINH CẦN QUAN TÂM
+                  </h3>
+                </div>
+              </div>
+
+              {/* Sub-Group Filter Tabs */}
+              <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-2xl">
+                <button
+                  type="button"
+                  onClick={() => setAttentionGroupFilter('ALL')}
+                  className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer text-center ${
+                    attentionGroupFilter === 'ALL'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Tất cả ({countAll})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAttentionGroupFilter('ABSENT')}
+                  className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer text-center ${
+                    attentionGroupFilter === 'ABSENT'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Hay vắng ({countAbsent})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAttentionGroupFilter('DISCIPLINE')}
+                  className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer text-center ${
+                    attentionGroupFilter === 'DISCIPLINE'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Hay vi phạm ({countViolator})
+                </button>
+              </div>
+
+              {/* Students List or Empty State */}
+              {filteredAttentionStudents.length === 0 ? (
+                countAll === 0 ? (
+                  <div className="p-5 bg-emerald-50/80 border border-emerald-200 rounded-2xl text-center space-y-2">
+                    <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
+                    <p className="font-extrabold text-emerald-950 text-xs leading-relaxed">
+                      Chi đoàn nề nếp tốt! Chưa có học sinh cần quan tâm.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="py-6 text-center text-slate-400 text-xs font-medium">
+                    Không có học sinh nào thuộc nhóm bộ lọc này.
+                  </div>
+                )
+              ) : (
+                <div className="space-y-3 max-h-[480px] overflow-y-auto pr-1">
+                  {filteredAttentionStudents.map((st) => {
+                    const isSelected = selectedStudentHistory === st.studentName;
+                    return (
+                      <div
+                        key={st.studentName}
+                        className={`p-3.5 rounded-2xl border transition-all space-y-2.5 ${
+                          isSelected
+                            ? 'bg-amber-50/70 border-amber-300 ring-2 ring-amber-400/40 shadow-xs'
+                            : 'bg-slate-50/70 hover:bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        {/* Student Name & Warning Badges */}
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleViewStudentHistory(st.studentName)}
+                            className="text-left font-black text-slate-900 text-xs hover:text-[#00529C] hover:underline cursor-pointer flex items-center gap-1.5"
+                            title="Nhấn để xem toàn bộ lịch sử vi phạm của học sinh này ở bảng bên phải"
+                          >
+                            <User className="w-3.5 h-3.5 text-[#00529C] shrink-0" />
+                            <span>{st.studentName}</span>
+                          </button>
+
+                          <div className="flex flex-wrap items-center gap-1 justify-end">
+                            {st.isHighAlert && (
+                              <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-red-600 text-white shadow-2xs flex items-center gap-0.5 animate-pulse">
+                                <ShieldAlert className="w-2.5 h-2.5" />
+                                <span>Cảnh báo cao (Vắng {st.totalAbsent} lượt)</span>
+                              </span>
+                            )}
+                            {st.isFrequentViolator && (
+                              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-rose-100 text-rose-900 border border-rose-300">
+                                Trừ {st.disciplinePenalty >= 5 ? `-${st.disciplinePenalty}đ` : `-${st.totalPenalty}đ`}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Breakdown Stats */}
+                        <div className="grid grid-cols-2 gap-2 text-[11px] bg-white p-2 rounded-xl border border-slate-200/80">
+                          <div>
+                            <span className="text-slate-500 font-medium">Chuyên cần:</span>
+                            <div className="font-bold text-slate-800 mt-0.5">
+                              {st.absentCP} CP •{' '}
+                              <span className={st.absentKP > 0 ? 'text-red-600 font-black' : 'text-slate-700'}>
+                                {st.absentKP} KP
+                              </span>
+                            </div>
+                          </div>
+
+                          <div>
+                            <span className="text-slate-500 font-medium">Tổng điểm trừ:</span>
+                            <div className="font-extrabold font-mono text-red-600 mt-0.5">
+                              -{st.totalPenalty} điểm
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Frequent Issues Summary */}
+                        <div className="text-[11px] text-slate-700 bg-amber-500/5 p-2 rounded-xl border border-amber-500/15 space-y-0.5">
+                          <div className="font-bold text-slate-800 flex items-center gap-1 text-[10px] text-amber-800 uppercase">
+                            <Clock className="w-3 h-3 text-amber-600" />
+                            <span>Tóm tắt vi phạm:</span>
+                          </div>
+                          <div className="text-slate-900 font-medium leading-relaxed">
+                            {st.frequentIssuesSummary || 'Chưa ghi nhận chi tiết'}
+                          </div>
+                        </div>
+
+                        {/* Action Buttons */}
+                        <div className="flex items-center gap-1.5 pt-1 border-t border-slate-200/60">
+                          <button
+                            type="button"
+                            onClick={() => handleViewStudentHistory(st.studentName)}
+                            className="flex-1 py-1.5 px-2 bg-white hover:bg-blue-50 text-[#00529C] border border-blue-200 rounded-xl text-[10px] font-bold transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-95"
+                            title="Lọc bảng chi tiết bên phải theo học sinh này"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>Xem lịch sử</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleOpenAiAdvice(st)}
+                            className="flex-1 py-1.5 px-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-xl text-[10px] transition-all flex items-center justify-center gap-1 cursor-pointer active:scale-95 shadow-2xs"
+                            title="AI gợi ý biện pháp sư phạm dành cho GVCN"
+                          >
+                            <Sparkles className="w-3 h-3 text-slate-950 fill-slate-950" />
+                            <span>AI Đề xuất</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Right Column: Chart & Filtered Infractions List */}
@@ -595,12 +1049,35 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
             </div>
 
             {/* Infraction Log for Selected Class */}
-            <div className="bg-white rounded-3xl shadow-xs border border-blue-100 overflow-hidden">
+            <div id="infraction-log-table" className="bg-white rounded-3xl shadow-xs border border-blue-100 overflow-hidden scroll-mt-6">
+              {selectedStudentHistory && (
+                <div className="bg-gradient-to-r from-amber-50 via-amber-100/60 to-orange-50 px-6 py-3.5 border-b border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2.5 text-amber-950">
+                    <span className="p-1.5 bg-amber-500 text-white rounded-xl shadow-2xs">
+                      <User className="w-4 h-4" />
+                    </span>
+                    <div>
+                      <span className="text-slate-600 font-medium">Lọc lịch sử vi phạm học sinh: </span>
+                      <strong className="text-slate-950 text-sm font-extrabold">{selectedStudentHistory}</strong>
+                      <span className="text-slate-500 ml-2">({filteredInfractions.length} lần vi phạm ghi nhận)</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStudentHistory(null)}
+                    className="px-3 py-1.5 bg-white hover:bg-slate-100 text-slate-700 rounded-xl border border-slate-300 font-bold flex items-center gap-1.5 cursor-pointer transition-all active:scale-95 shadow-2xs"
+                  >
+                    <X className="w-3.5 h-3.5 text-slate-500" />
+                    <span>Xem toàn bộ Chi đoàn</span>
+                  </button>
+                </div>
+              )}
+
               <div className="px-6 py-4 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between">
                 <h3 className="text-slate-900 text-sm font-bold flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-amber-600" />
                   <span>
-                    CHI TIẾT VI PHẠM ({filteredInfractions.length} ghi nhận)
+                    CHI TIẾT VI PHẠM {selectedStudentHistory ? `CỦA ${selectedStudentHistory.toUpperCase()}` : ''} ({filteredInfractions.length} ghi nhận)
                   </span>
                 </h3>
               </div>
@@ -903,6 +1380,147 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                 </table>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* AI Pedagogical Measures Modal */}
+      {aiModalOpen && aiProfile && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-200"
+          onClick={() => {
+            if (!aiLoading) setAiModalOpen(false);
+          }}
+        >
+          <div
+            className="bg-white w-full max-w-3xl rounded-3xl shadow-2xl border border-blue-100 my-auto relative animate-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-6 py-4 bg-gradient-to-r from-[#00386E] via-[#00529C] to-[#0066CC] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-white/15 rounded-xl border border-white/20">
+                  <Sparkles className="w-5 h-5 text-amber-300 fill-amber-300" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold uppercase tracking-tight flex items-center gap-2">
+                    <span>AI ĐỀ XUẤT BIỆN PHÁP SƯ PHẠM CHO GVCN</span>
+                  </h3>
+                  <p className="text-xs text-blue-100 mt-0.5">
+                    Học sinh: <strong className="text-amber-300 font-bold">{aiProfile.studentName}</strong> • Chi đoàn:{' '}
+                    <strong className="text-white font-bold">{aiProfile.className}</strong> (GVCN:{' '}
+                    {aiProfile.homeroomTeacher || 'Chưa cập nhật'})
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setAiModalOpen(false)}
+                className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Profile Highlight Card */}
+            <div className="p-5 bg-slate-50 border-b border-slate-200 shrink-0">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
+                  <span className="text-slate-500 font-medium">Vắng có phép (CP)</span>
+                  <div className="text-base font-extrabold text-slate-800 mt-0.5">{aiProfile.absentCP} buổi</div>
+                </div>
+                <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
+                  <span className="text-slate-500 font-medium">Vắng không phép (KP)</span>
+                  <div className={`text-base font-extrabold mt-0.5 ${aiProfile.absentKP > 0 ? 'text-red-600' : 'text-slate-800'}`}>
+                    {aiProfile.absentKP} buổi
+                  </div>
+                </div>
+                <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
+                  <span className="text-slate-500 font-medium">Tổng điểm trừ lũy kế</span>
+                  <div className="text-base font-extrabold text-red-600 font-mono mt-0.5">-{aiProfile.totalPenalty}đ</div>
+                </div>
+                <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
+                  <span className="text-slate-500 font-medium">Tuần vi phạm</span>
+                  <div className="text-xs font-bold text-slate-800 mt-1 truncate">
+                    {aiProfile.weeks.length > 0 ? `Tuần ${aiProfile.weeks.join(', ')}` : 'Chưa có'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Advice Content Body */}
+            <div className="p-6 flex-1 overflow-y-auto space-y-4">
+              {aiLoading ? (
+                <div className="py-14 text-center space-y-4">
+                  <Loader2 className="w-10 h-10 animate-spin text-[#00529C] mx-auto" />
+                  <div className="space-y-1">
+                    <p className="font-extrabold text-slate-800 text-sm">
+                      Gemini AI đang phân tích dữ liệu thi đua & soạn thảo đề xuất sư phạm...
+                    </p>
+                    <p className="text-xs text-slate-500 max-w-md mx-auto">
+                      Đề xuất được xây dựng dựa trên nguyên lý Kỷ luật tích cực theo Thông tư số 15/2026/TT-BGDĐT do Bộ GD&ĐT ban hành ngày 24/03/2026.
+                    </p>
+                  </div>
+                </div>
+              ) : aiError ? (
+                <div className="p-6 bg-red-50 border border-red-200 rounded-2xl text-center space-y-3">
+                  <AlertCircle className="w-8 h-8 text-red-600 mx-auto" />
+                  <p className="text-xs font-bold text-red-800">{aiError}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const st = attentionStudents.find((s) => s.studentName === aiProfile.studentName);
+                      if (st) handleOpenAiAdvice(st);
+                    }}
+                    className="px-4 py-2 bg-red-600 text-white rounded-xl text-xs font-bold hover:bg-red-700 cursor-pointer"
+                  >
+                    Thử lại
+                  </button>
+                </div>
+              ) : (
+                <div className="text-xs text-slate-800 leading-relaxed space-y-3 bg-slate-50/70 p-5 rounded-2xl border border-slate-200 whitespace-pre-line font-sans">
+                  <ReactMarkdown>{aiAdvice}</ReactMarkdown>
+                </div>
+              )}
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-4 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <span className="text-[11px] text-slate-500 font-medium">
+                Áp dụng chuẩn Kỷ luật tích cực theo Thông tư số 15/2026/TT-BGDĐT ngày 24/03/2026 của Bộ GD&ĐT.
+              </span>
+
+              <div className="flex items-center gap-2">
+                {aiAdvice && !aiLoading && (
+                  <button
+                    type="button"
+                    onClick={handleCopyAdvice}
+                    className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-2xs"
+                  >
+                    {copiedSuccess ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-600" />
+                        <span className="text-emerald-700">Đã sao chép!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4 text-slate-600" />
+                        <span>Sao chép đề xuất</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setAiModalOpen(false)}
+                  className="px-4 py-2 bg-[#00529C] hover:bg-[#003E78] text-white rounded-xl text-xs font-bold transition-all cursor-pointer shadow-xs active:scale-95"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

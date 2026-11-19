@@ -751,6 +751,36 @@ export async function apiAppsScriptProxy(payload: {
   return data;
 }
 
+export interface StudentAttentionProfile {
+  studentName: string;
+  className: string;
+  grade?: number;
+  homeroomTeacher?: string;
+  absentCP: number;
+  absentKP: number;
+  totalAbsent: number;
+  isHighAlertAbsent: boolean;
+  disciplineInfractions?: Array<{
+    categoryName: string;
+    count: number;
+  }>;
+  disciplinePenalty?: number;
+  totalPenalty: number;
+  weeks: number[];
+  frequentIssuesSummary: string;
+}
 
-
-
+export async function apiSuggestMeasures(profile: StudentAttentionProfile): Promise<{
+  success: boolean;
+  advice: string;
+  source?: 'gemini' | 'pedagogical_engine';
+}> {
+  const res = await fetch('/api/ai/suggest-measures', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(profile),
+  });
+  return parseJsonResponse(res, 'Không thể tạo đề xuất biện pháp xử lý từ AI');
+}

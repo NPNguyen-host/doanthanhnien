@@ -19,6 +19,10 @@ import {
   Check,
   Calendar,
   Loader2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -74,6 +78,10 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
   const [filterClass, setFilterClass] = useState<string>('ALL');
   const [filterCategory, setFilterCategory] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Pagination State
+  const [pageSize, setPageSize] = useState<number | 'ALL'>(50);
+  const [currentPage, setCurrentPage] = useState<number>(1);
 
   // Form State (for adding new infractions)
   const [modalWeek, setModalWeek] = useState<number>(() => {
@@ -205,6 +213,22 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
       return a.date.localeCompare(b.date);
     });
   }, [infractions, weekFilter, filterClass, filterCategory, searchQuery]);
+
+  // Reset page to 1 when filters or pageSize change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [weekFilter, filterClass, filterCategory, searchQuery, pageSize]);
+
+  const totalInfractions = filteredInfractions.length;
+  const totalPages = pageSize === 'ALL' ? 1 : Math.max(1, Math.ceil(totalInfractions / Number(pageSize)));
+  const currentSafePage = Math.min(Math.max(1, currentPage), totalPages);
+
+  const paginatedInfractions = useMemo(() => {
+    if (pageSize === 'ALL') return filteredInfractions;
+    const size = Number(pageSize);
+    const startIndex = (currentSafePage - 1) * size;
+    return filteredInfractions.slice(startIndex, startIndex + size);
+  }, [filteredInfractions, pageSize, currentSafePage]);
 
   const targetWeekNum = useMemo(() => {
     const num = Number(weekFilter);
@@ -1782,10 +1806,29 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
 
       {/* Infractions Table */}
       <div className="bg-white rounded-3xl shadow-xs border border-blue-100 overflow-hidden">
-        <div className="px-6 py-4 bg-slate-50/80 border-b border-slate-200 flex items-center justify-between">
+        <div className="px-6 py-4 bg-slate-50/80 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <h3 className="text-slate-900 text-xs font-bold font-mono uppercase">
-            DANH SÁCH LƯỢT VI PHẠM {weekFilter === 'ALL' ? 'TẤT CẢ CÁC TUẦN' : weekFilter === 'HK1' ? 'HỌC KÌ I (TUẦN 1 - 18)' : weekFilter === 'HK2' ? 'HỌC KÌ II (TUẦN 19 - 35)' : `TUẦN ${weekFilter}`} (Tổng số: {filteredInfractions.length} lượt)
+            DANH SÁCH LƯỢT VI PHẠM {weekFilter === 'ALL' ? 'TẤT CẢ CÁC TUẦN' : weekFilter === 'HK1' ? 'HỌC KÌ I (TUẦN 1 - 18)' : weekFilter === 'HK2' ? 'HỌC KÌ II (TUẦN 19 - 35)' : `TUẦN ${weekFilter}`} (Tổng số: {totalInfractions.toLocaleString('vi-VN')} lượt)
           </h3>
+
+          {/* Quick page size selector */}
+          <div className="flex items-center gap-2 text-xs text-slate-600 font-medium">
+            <span>Hiển thị:</span>
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                const val = e.target.value === 'ALL' ? 'ALL' : Number(e.target.value);
+                setPageSize(val);
+              }}
+              className="bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#00529C]"
+            >
+              <option value={30}>30 dòng / trang</option>
+              <option value={50}>50 dòng / trang</option>
+              <option value={100}>100 dòng / trang</option>
+              <option value={200}>200 dòng / trang</option>
+              <option value="ALL">Xem tất cả ({totalInfractions.toLocaleString('vi-VN')} dòng)</option>
+            </select>
+          </div>
         </div>
 
         {filteredInfractions.length === 0 ? (
@@ -1807,7 +1850,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
-                {filteredInfractions.map((inf) => {
+                {paginatedInfractions.map((inf) => {
                   return (
                     <tr key={inf.id} className="hover:bg-blue-50/40">
                       {/* 1. CHI ĐOÀN */}
@@ -1887,6 +1930,65 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {/* Pagination Controls Footer */}
+        {totalPages > 1 && pageSize !== 'ALL' && (
+          <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
+            <div className="text-slate-600 font-medium">
+              Đang xem dòng <span className="font-bold text-slate-900">{(currentSafePage - 1) * Number(pageSize) + 1}</span> -{' '}
+              <span className="font-bold text-slate-900">
+                {Math.min(currentSafePage * Number(pageSize), totalInfractions)}
+              </span>{' '}
+              trong tổng số <span className="font-bold text-[#00529C]">{totalInfractions.toLocaleString('vi-VN')}</span> bản ghi
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={currentSafePage <= 1}
+                onClick={() => setCurrentPage(1)}
+                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-slate-700 cursor-pointer"
+                title="Về trang đầu"
+              >
+                <ChevronsLeft className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={currentSafePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-slate-700 cursor-pointer"
+                title="Trang trước"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+
+              <span className="px-3 py-1 bg-white border border-slate-200 rounded-lg font-bold text-slate-800">
+                Trang {currentSafePage} / {totalPages}
+              </span>
+
+              <button
+                type="button"
+                disabled={currentSafePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-slate-700 cursor-pointer"
+                title="Trang kế tiếp"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+
+              <button
+                type="button"
+                disabled={currentSafePage >= totalPages}
+                onClick={() => setCurrentPage(totalPages)}
+                className="p-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors text-slate-700 cursor-pointer"
+                title="Đến trang cuối"
+              >
+                <ChevronsRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
       </div>

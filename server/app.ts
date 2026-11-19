@@ -721,8 +721,175 @@ app.get('/api/sheets/status',async(_req,res)=>{try{await ensureSeeded();res.json
 app.post('/api/sheets/apps-script-proxy',async(_req,res)=>res.status(410).json({success:false,error:'Google Apps Script đã được loại bỏ. Hệ thống hiện dùng Supabase PostgreSQL.'}));
 
 async function aiContextStore() { return await loadStore(); }
-function localAI(message:string,store:StoreData){const q=message.toLowerCase();const cat=store.categories.filter(c=>q.includes(c.name.toLowerCase())||q.includes(c.code.toLowerCase()));if(cat.length)return{answer:cat.slice(0,8).map(c=>`**[${c.code}] ${c.name}**: trừ ${c.penaltyPoints} điểm/lần`).join('\n'),suggestedQuestions:['Công thức tính điểm tuần?','Lớp nào đang dẫn đầu?','Quy chế tự học?']};if(q.includes('công thức')||q.includes('tính điểm'))return{answer:`Điểm TB = ((Điểm SĐB × ${store.ruleConfig.sdbWeight||1}) + (Điểm trực tuần × ${store.ruleConfig.dutyWeight||1})) / ${(store.ruleConfig.sdbWeight||1)+(store.ruleConfig.dutyWeight||1)}.`,suggestedQuestions:['Các lỗi bị trừ điểm?','Lớp nào dẫn đầu?']};return{answer:'Tôi có thể tra cứu quy chế, lỗi vi phạm, điểm thi đua và dữ liệu tự học trong hệ thống.',suggestedQuestions:['Các lỗi bị trừ điểm?','Công thức tính điểm tuần?','Quy chế tự học?']};}
-app.post('/api/ai/chat',async(req,res)=>{const message=String(req.body?.message||'').trim();if(!message)return res.status(400).json({error:'Nội dung tin nhắn không được để trống'});const store=await aiContextStore();const key=process.env.GEMINI_API_KEY;if(!key)return res.json({success:true,...localAI(message,store)});try{const ai=new GoogleGenAI({apiKey:key});const system=`Bạn là NQDieu AI của trường. Trả lời bằng tiếng Việt. Dữ liệu hệ thống: ${JSON.stringify({schoolInfo:store.schoolInfo,ruleConfig:store.ruleConfig,categories:store.categories,classes:store.classes,infractions:store.infractions.slice(-100),selfStudyScores:store.selfStudyScores.slice(-100)})}`;const r=await ai.models.generateContent({model:process.env.GEMINI_MODEL||'gemini-2.5-flash',contents:[{role:'user',parts:[{text:`${system}\n\nCâu hỏi: ${message}`}]}],config:{temperature:.2}});res.json({success:true,answer:r.text||'',suggestedQuestions:['Các lỗi bị trừ điểm?','Công thức tính điểm tuần?','Quy chế tự học?']});}catch{res.json({success:true,...localAI(message,store)});}});
+function generatePedagogicalAdvice(profile: any): string {
+  const { studentName, className, homeroomTeacher, absentCP = 0, absentKP = 0, totalAbsent = 0, isHighAlertAbsent, disciplinePenalty = 0, totalPenalty = 0, frequentIssuesSummary = '', weeks = [] } = profile;
+
+  const weekStr = Array.isArray(weeks) && weeks.length > 0 ? weeks.join(', ') : 'Chưa xác định';
+  const hasAbsenceHighAlert = totalAbsent >= 45 || isHighAlertAbsent;
+  const hasPenaltyIssue = totalPenalty >= 5 || disciplinePenalty >= 5;
+
+  return `### BẢN ĐỀ XUẤT BIỆN PHÁP SƯ PHẠM DÀNH CHO GVCN
+*(Theo chuẩn Kỷ luật tích cực - Thông tư số 15/2026/TT-BGDĐT do Bộ GD&ĐT ban hành ngày 24/03/2026)*
+
+**Học sinh:** ${studentName} | **Chi đoàn:** ${className} | **GVCN:** ${homeroomTeacher || 'Chưa cập nhật'}
+**Hồ sơ vi phạm lũy kế:** ${totalAbsent > 0 ? `Vắng: ${absentCP} có phép, ${absentKP} không phép (Tổng ${totalAbsent} lượt).` : 'Chuyên cần: Không vắng.'} ${frequentIssuesSummary ? `Lỗi nề nếp: ${frequentIssuesSummary}.` : ''} Điểm trừ lũy kế: -${totalPenalty}đ (Tuần: ${weekStr}).
+
+---
+
+#### 1. Đánh giá sơ bộ tình hình & Nguyên nhân tiềm ẩn
+${hasAbsenceHighAlert ? `- **Về việc nghỉ học (CẢNH BÁO CAO):** Học sinh đã vắng tổng cộng ${totalAbsent} lượt (${absentCP} có phép, ${absentKP} không phép), chạm ngưỡng tối đa (45 lượt) theo quy chế học sinh của Bộ GD&ĐT. Cần tổ chức gặp gỡ khẩn cấp với gia đình để tìm hiểu lý do (sức khỏe, hoàn cảnh gia đình hoặc tâm lý chán học) nhằm ngăn chặn nguy cơ không được công nhận hoàn thành năm học.` : totalAbsent > 0 ? `- **Về việc chuyên cần:** Học sinh có ghi nhận ${totalAbsent} lượt vắng (${absentCP} có phép, ${absentKP} không phép). Con số này chưa chạm ngưỡng cảnh báo cao (từ 45 lượt trở lên), tuy nhiên GVCN cần tiếp tục theo dõi để nhắc nhở học sinh nộp đơn xin phép đúng quy định.` : '- **Về chuyên cần:** Học sinh đảm bảo tốt số buổi đi học, không có biểu hiện vắng bất thường.'}
+${hasPenaltyIssue ? `- **Về nề nếp kỷ luật:** Tổng điểm trừ lũy kế đạt -${totalPenalty}đ (từ 5 điểm trở lên). Tần suất vi phạm lặp lại qua các tuần (${weekStr}) cho thấy học sinh gặp khó khăn trong việc tuân thủ nội quy hoặc chịu áp lực từ nhóm bạn.` : '- **Về nề nếp:** Vi phạm nề nếp ở mức độ nhẹ, cần nhắc nhở uốn nắn kịp thời.'}
+
+#### 2. Kế hoạch đối thoại riêng với học sinh (Nguyên tắc Kỷ luật tích cực - TT 15/2026)
+- **Thời điểm & Không gian:** Gặp gỡ riêng tại phòng tư vấn tâm lý học đường hoặc phòng giáo viên sau buổi học; **tuyệt đối không phê bình hay chỉ trích trước tập thể lớp**.
+- **Cách tiếp cận:**
+  + Mở đầu bằng sự tôn trọng và thấu hiểu: Khuyến khích học sinh chia sẻ khó khăn cá nhân, gia đình hoặc sức khỏe dẫn đến việc mắc lỗi (${frequentIssuesSummary || 'vắng học, đi trễ'}).
+  + Giúp học sinh tự soi chiếu và nhận thức hậu quả đối với kế hoạch phát triển của bản thân và uy tín của tập thể lớp.
+  + Hướng dẫn học sinh lập "Kế hoạch rèn luyện cá nhân", chia nhỏ mục tiêu theo từng tuần để từng bước cải thiện.
+
+#### 3. Kế hoạch phối hợp với Phụ huynh học sinh
+- **Hình thức:** Trao đổi trực tiếp hoặc liên hệ điện thoại với tinh thần cộng tác, đồng hành giáo dục.
+- **Nội dung làm việc:**
+  + Thông tin khách quan, chính xác số liệu vi phạm từ hệ thống nề nếp trường THPT Nguyễn Quang Diêu.
+  + Thống nhất với gia đình về biện pháp quản lý thời gian sinh hoạt, giấc ngủ và việc sử dụng thiết bị công nghệ của học sinh.
+  + Thiết lập kênh cập nhật tiến bộ 2 chiều hàng tuần giữa phụ huynh và GVCN.
+
+#### 4. Giải pháp sư phạm & Nâng đỡ tại Chi đoàn
+- Giao nhiệm vụ phù hợp để phát huy thế mạnh của học sinh (như hỗ trợ các hoạt động văn nghệ, thể thao, cơ sở vật chất), giúp em cảm nhận được giá trị bản thân trong tập thể.
+- Phân công một nhóm bạn học tập tích cực ngồi cùng bàn đồng hành, nhắc nhở giờ giấc trước các tiết học.
+- Kịp thời khen ngợi, động viên học sinh trước lớp khi có sự tiến bộ (ví dụ: một tuần không mắc lỗi nề nếp) theo đúng tinh thần khen thưởng tích cực của Thông tư 15/2026/TT-BGDĐT.
+
+#### 5. Lộ trình can thiệp giáo dục theo Thông tư 15/2026/TT-BGDĐT
+- **Giai đoạn 1:** Tư vấn, nhắc nhở cá nhân và đồng hành theo dõi trong 2-3 tuần.
+- **Giai đoạn 2 (nếu chưa chuyển biến):** Phối hợp cùng Chuyên viên tâm lý học đường và Ban Giám hiệu, xây dựng kế hoạch can thiệp chuyên sâu, tôn trọng tối đa quyền học tập của học sinh.`;
+}
+
+app.post('/api/ai/suggest-measures', async (req, res) => {
+  const profile = req.body || {};
+  if (!profile.studentName) {
+    return res.status(400).json({ error: 'Thiếu thông tin tên học sinh cần tư vấn' });
+  }
+
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) {
+    return res.json({
+      success: true,
+      advice: generatePedagogicalAdvice(profile),
+      source: 'pedagogical_engine',
+    });
+  }
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const is45Absent = (profile.totalAbsent || 0) >= 45 || profile.isHighAlertAbsent;
+
+    const prompt = `Bạn là cố vấn sư phạm và chuyên gia tâm lý học đường giàu kinh nghiệm tại trường THPT Nguyễn Quang Diêu.
+Hãy phân tích hồ sơ và soạn thảo bản "ĐỀ XUẤT BIỆN PHÁP SƯ PHẠM DÀNH CHO GIÁO VIÊN CHỦ NHIỆM (GVCN)" theo chuẩn Kỷ luật tích cực quy định tại Thông tư số 15/2026/TT-BGDĐT do Bộ Giáo dục và Đào tạo ban hành ngày 24/03/2026.
+
+Hồ sơ học sinh:
+- Họ và tên học sinh: ${profile.studentName}
+- Chi đoàn: ${profile.className} ${profile.grade ? `(Khối ${profile.grade})` : ''}
+- Giáo viên chủ nhiệm: ${profile.homeroomTeacher || 'Chưa cập nhật'}
+- Thống kê chuyên cần: ${profile.absentCP || 0} lượt có phép (CP), ${profile.absentKP || 0} lượt không phép (KP) -> Tổng: ${profile.totalAbsent || 0} lượt. ${is45Absent ? '[CẢNH BÁO CAO: Học sinh vắng từ 45 lượt trở lên]' : '[LƯU Ý: Dưới 45 lượt vắng, không gắn nhãn Cảnh báo cao ngay cả khi có lượt vắng KP]'}
+- Thống kê nề nếp: ${profile.frequentIssuesSummary || 'Không có vi phạm nề nếp khác'}
+- Các tuần vi phạm: ${Array.isArray(profile.weeks) && profile.weeks.length > 0 ? profile.weeks.join(', ') : 'Chưa có'}
+- Tổng điểm trừ thi đua: -${profile.totalPenalty || 0} điểm
+
+Yêu cầu nội dung:
+1. Áp dụng chuẩn Kỷ luật tích cực theo Thông tư số 15/2026/TT-BGDĐT ngày 24/03/2026 của Bộ GD&ĐT: Tôn trọng nhân phẩm, thấu hiểu nguyên nhân, không chỉ trích trước tập thể, giáo dục hướng đến sự thay đổi hành vi tích cực.
+2. Quy định vắng học: Chỉ xem là tình trạng khẩn cấp ("Cảnh báo cao") khi tổng số lượt vắng đạt từ 45 lượt trở lên (ngưỡng tối đa theo quy định); nếu dưới 45 lượt thì chỉ nhắc nhở chuyên cần bình thường.
+3. Cấu trúc bài bản gồm 5 phần:
+   - 1. Đánh giá sơ bộ tình hình & Nguyên nhân tiềm ẩn
+   - 2. Kế hoạch đối thoại riêng với học sinh (Phương pháp Kỷ luật tích cực)
+   - 3. Kế hoạch phối hợp với Phụ huynh học sinh
+   - 4. Giải pháp sư phạm & Nâng đỡ tại Chi đoàn
+   - 5. Lộ trình can thiệp giáo dục theo Thông tư 15/2026/TT-BGDĐT
+
+Phong cách viết: Sư phạm, nhân văn, thực tiễn, giúp GVCN THPT dễ dàng áp dụng ngay.`;
+
+    const r = await ai.models.generateContent({
+      model: 'gemini-3.8-flash',
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      config: {
+        temperature: 0.4,
+      },
+    });
+
+    const aiText = r.text?.trim();
+    if (!aiText) {
+      throw new Error('AI trả về phản hồi rỗng');
+    }
+
+    res.json({
+      success: true,
+      advice: aiText,
+      source: 'gemini',
+    });
+  } catch (err: any) {
+    console.warn('[Gemini suggest-measures fallback]', err?.message || err);
+    res.json({
+      success: true,
+      advice: generatePedagogicalAdvice(profile),
+      source: 'pedagogical_engine',
+    });
+  }
+});
+
+function localAI(message: string, store: StoreData) {
+  const q = message.toLowerCase();
+  const cat = store.categories.filter((c) => q.includes(c.name.toLowerCase()) || q.includes(c.code.toLowerCase()));
+  if (cat.length) {
+    return {
+      answer: cat.slice(0, 8).map((c) => `**[${c.code}] ${c.name}**: trừ ${c.penaltyPoints} điểm/lần`).join('\n'),
+      suggestedQuestions: ['Công thức tính điểm tuần?', 'Lớp nào đang dẫn đầu?', 'Quy chế tự học?'],
+    };
+  }
+  if (q.includes('công thức') || q.includes('tính điểm')) {
+    return {
+      answer: `Điểm TB = ((Điểm SĐB × ${store.ruleConfig.sdbWeight || 1}) + (Điểm trực tuần × ${store.ruleConfig.dutyWeight || 1})) / ${(store.ruleConfig.sdbWeight || 1) + (store.ruleConfig.dutyWeight || 1)}.`,
+      suggestedQuestions: ['Các lỗi bị trừ điểm?', 'Lớp nào dẫn đầu?'],
+    };
+  }
+  return {
+    answer: 'Tôi có thể tra cứu quy chế, lỗi vi phạm, điểm thi đua và dữ liệu tự học trong hệ thống.',
+    suggestedQuestions: ['Các lỗi bị trừ điểm?', 'Công thức tính điểm tuần?', 'Quy chế tự học?'],
+  };
+}
+
+app.post('/api/ai/chat', async (req, res) => {
+  const message = String(req.body?.message || '').trim();
+  if (!message) return res.status(400).json({ error: 'Nội dung tin nhắn không được để trống' });
+  const store = await aiContextStore();
+  const key = process.env.GEMINI_API_KEY;
+  if (!key) return res.json({ success: true, ...localAI(message, store) });
+  try {
+    const ai = new GoogleGenAI({
+      apiKey: key,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+    const system = `Bạn là NQDieu AI của trường. Trả lời bằng tiếng Việt. Dữ liệu hệ thống: ${JSON.stringify({ schoolInfo: store.schoolInfo, ruleConfig: store.ruleConfig, categories: store.categories, classes: store.classes, infractions: store.infractions.slice(-100), selfStudyScores: store.selfStudyScores.slice(-100) })}`;
+    const r = await ai.models.generateContent({
+      model: 'gemini-3.8-flash',
+      contents: [{ role: 'user', parts: [{ text: `${system}\n\nCâu hỏi: ${message}` }] }],
+      config: { temperature: 0.2 },
+    });
+    res.json({ success: true, answer: r.text || '', suggestedQuestions: ['Các lỗi bị trừ điểm?', 'Công thức tính điểm tuần?', 'Quy chế tự học?'] });
+  } catch {
+    res.json({ success: true, ...localAI(message, store) });
+  }
+});
 
 export default app;
 export { app };
