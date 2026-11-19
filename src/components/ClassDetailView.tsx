@@ -886,13 +886,13 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                       countAll > 0 ? 'text-amber-950' : 'text-slate-900'
                     }`}
                   >
-                    HỌC SINH CẦN QUAN TÂM
+                    ⚠️ CHÚ Ý
                   </h3>
                 </div>
 
                 {countAll > 0 && (
                   <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-red-600 text-white shadow-2xs shrink-0">
-                    {countAll} HS cảnh báo
+                    {countAll} học sinh
                   </span>
                 )}
               </div>
@@ -1495,7 +1495,7 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                   </div>
                 </div>
                 <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
-                  <span className="text-slate-500 font-medium">Tổng điểm trừ lũy kế</span>
+                  <span className="text-slate-500 font-medium">Tổng điểm trừ đến hiện tại</span>
                   <div className="text-base font-extrabold text-red-600 font-mono mt-0.5">-{aiProfile.totalPenalty}đ</div>
                 </div>
                 <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-2xs">
@@ -1517,7 +1517,7 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                       Gemini AI đang phân tích dữ liệu thi đua & soạn thảo đề xuất sư phạm...
                     </p>
                     <p className="text-xs text-slate-500 max-w-md mx-auto">
-                      Đề xuất được xây dựng dựa trên nguyên lý Kỷ luật tích cực theo Thông tư số 15/2026/TT-BGDĐT do Bộ GD&ĐT ban hành ngày 24/03/2026.
+                      Đề xuất được xây dựng dựa trên Thông tư số 15/2026/TT-BGDĐT do Bộ GD&ĐT ban hành ngày 24/03/2026.
                     </p>
                   </div>
                 </div>
@@ -1554,7 +1554,7 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
             {/* Modal Footer */}
             <div className="px-6 py-4 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
               <span className="text-[11px] text-slate-500 font-medium">
-                Áp dụng chuẩn Kỷ luật tích cực theo Thông tư số 15/2026/TT-BGDĐT ngày 24/03/2026 của Bộ GD&ĐT.
+                Áp dụng theo Thông tư số 15/2026/TT-BGDĐT ngày 24/03/2026 của Bộ GD&ĐT.
               </span>
 
               <div className="flex items-center gap-2">
