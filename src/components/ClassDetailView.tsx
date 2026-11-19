@@ -22,7 +22,7 @@ import {
   FileText,
   Eye,
   Loader2,
-  Copy,
+  Download,
   Check,
   ShieldAlert,
   Clock,
@@ -31,7 +31,8 @@ import {
 import ReactMarkdown from 'react-markdown';
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { ClassItem, InfractionRecord, WeekInfo, ClassWeeklySummary, InfractionCategory } from '../types';
-import { apiSuggestMeasures, StudentAttentionProfile } from '../services/api';
+import { apiSuggestMeasuresStream, StudentAttentionProfile } from '../services/api';
+import { downloadPedagogicalAdviceWord } from '../utils/exportAdviceWord';
 
 interface ClassDetailViewProps {
   classes: ClassItem[];
@@ -73,7 +74,8 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
   const [aiAdvice, setAiAdvice] = useState<string>('');
   const [aiLoading, setAiLoading] = useState<boolean>(false);
   const [aiError, setAiError] = useState<string | null>(null);
-  const [copiedSuccess, setCopiedSuccess] = useState<boolean>(false);
+  const [wordExporting, setWordExporting] = useState<boolean>(false);
+  const [wordExportedSuccess, setWordExportedSuccess] = useState<boolean>(false);
 
   // Reset student history filter when class selection changes
   useEffect(() => {
@@ -483,9 +485,16 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
     }, 80);
   };
 
-  // Interaction: Mở AI Đề xuất biện pháp sư phạm
+  // Interaction: Mở AI Đề xuất biện pháp sư phạm (Streaming tốc độ cao)
   const handleOpenAiAdvice = async (student: (typeof attentionStudents)[0]) => {
     if (!currentClass) return;
+
+    const now = new Date();
+    const day = String(now.getDate()).padStart(2, '0');
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const year = String(now.getFullYear());
+    const consultationDate = `${day}/${month}/${year}`;
+    const consultationDateText = `Tân An, ngày ${day} tháng ${month} năm ${year}`;
 
     const profile: StudentAttentionProfile = {
       studentName: student.studentName,
@@ -500,6 +509,8 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
       totalPenalty: student.totalPenalty,
       weeks: student.weeks,
       frequentIssuesSummary: student.frequentIssuesSummary,
+      consultationDate,
+      consultationDateText,
     };
 
     setAiProfile(profile);
@@ -507,10 +518,12 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
     setAiLoading(true);
     setAiError(null);
     setAiAdvice('');
-    setCopiedSuccess(false);
+    setWordExportedSuccess(false);
 
     try {
-      const res = await apiSuggestMeasures(profile);
+      const res = await apiSuggestMeasuresStream(profile, (partialText) => {
+        setAiAdvice(partialText);
+      });
       if (res && res.advice) {
         setAiAdvice(res.advice);
       } else {
@@ -523,11 +536,18 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
     }
   };
 
-  const handleCopyAdvice = () => {
-    if (!aiAdvice) return;
-    navigator.clipboard.writeText(aiAdvice);
-    setCopiedSuccess(true);
-    setTimeout(() => setCopiedSuccess(false), 2500);
+  const handleDownloadWord = async () => {
+    if (!aiAdvice || !aiProfile || wordExporting) return;
+    setWordExporting(true);
+    try {
+      await downloadPedagogicalAdviceWord(aiProfile, aiAdvice);
+      setWordExportedSuccess(true);
+      setTimeout(() => setWordExportedSuccess(false), 2500);
+    } catch (err) {
+      console.error('Export Word error:', err);
+    } finally {
+      setWordExporting(false);
+    }
   };
 
   return (
@@ -837,28 +857,62 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
               </div>
             )}
 
-            {/* Box: HỌC SINH CẦN CHÚ Ý */}
-            <div className="bg-white p-6 rounded-3xl shadow-xs border border-blue-100 space-y-4">
+            {/* Box: HỌC SINH CẦN QUAN TÂM */}
+            <div
+              className={`p-6 rounded-3xl space-y-4 transition-all ${
+                countAll > 0
+                  ? 'bg-gradient-to-br from-amber-100/95 via-orange-50 to-rose-50/90 border-2 border-amber-400 shadow-md'
+                  : 'bg-gradient-to-br from-emerald-50/90 via-white to-teal-50/70 border-2 border-emerald-300/80 shadow-xs'
+              }`}
+            >
               {/* Box Header */}
-              <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="p-1.5 bg-amber-50 rounded-xl border border-amber-200">
-                    <ShieldAlert className="w-4 h-4 text-amber-600" />
+              <div
+                className={`pb-3 flex items-center justify-between gap-2 border-b ${
+                  countAll > 0 ? 'border-amber-300/70' : 'border-emerald-200/80'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className={`p-2 rounded-xl shadow-xs ${
+                      countAll > 0
+                        ? 'bg-gradient-to-br from-amber-500 to-orange-600 text-white'
+                        : 'bg-emerald-100 border border-emerald-300 text-emerald-700'
+                    }`}
+                  >
+                    <ShieldAlert className="w-4 h-4" />
                   </div>
-                  <h3 className="text-sm font-extrabold text-slate-900 uppercase tracking-tight">
+                  <h3
+                    className={`text-sm font-black uppercase tracking-tight ${
+                      countAll > 0 ? 'text-amber-950' : 'text-slate-900'
+                    }`}
+                  >
                     HỌC SINH CẦN QUAN TÂM
                   </h3>
                 </div>
+
+                {countAll > 0 && (
+                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-red-600 text-white shadow-2xs shrink-0">
+                    {countAll} HS cảnh báo
+                  </span>
+                )}
               </div>
 
               {/* Sub-Group Filter Tabs */}
-              <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-2xl">
+              <div
+                className={`flex items-center gap-1.5 p-1 rounded-2xl border ${
+                  countAll > 0
+                    ? 'bg-amber-200/60 border-amber-300/70'
+                    : 'bg-slate-100 border-slate-200/60'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => setAttentionGroupFilter('ALL')}
                   className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer text-center ${
                     attentionGroupFilter === 'ALL'
-                      ? 'bg-white text-slate-900 shadow-2xs'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : countAll > 0
+                      ? 'text-amber-950/75 hover:text-amber-950'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -869,7 +923,9 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                   onClick={() => setAttentionGroupFilter('ABSENT')}
                   className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer text-center ${
                     attentionGroupFilter === 'ABSENT'
-                      ? 'bg-white text-slate-900 shadow-2xs'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : countAll > 0
+                      ? 'text-amber-950/75 hover:text-amber-950'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -880,7 +936,9 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                   onClick={() => setAttentionGroupFilter('DISCIPLINE')}
                   className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition-all cursor-pointer text-center ${
                     attentionGroupFilter === 'DISCIPLINE'
-                      ? 'bg-white text-slate-900 shadow-2xs'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : countAll > 0
+                      ? 'text-amber-950/75 hover:text-amber-950'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -891,14 +949,14 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
               {/* Students List or Empty State */}
               {filteredAttentionStudents.length === 0 ? (
                 countAll === 0 ? (
-                  <div className="p-5 bg-emerald-50/80 border border-emerald-200 rounded-2xl text-center space-y-2">
+                  <div className="p-5 bg-white/90 border border-emerald-200 rounded-2xl text-center space-y-2 shadow-2xs">
                     <CheckCircle2 className="w-8 h-8 text-emerald-600 mx-auto" />
                     <p className="font-extrabold text-emerald-950 text-xs leading-relaxed">
                       Chi đoàn nề nếp tốt! Chưa có học sinh cần quan tâm.
                     </p>
                   </div>
                 ) : (
-                  <div className="py-6 text-center text-slate-400 text-xs font-medium">
+                  <div className="py-6 text-center text-amber-900/70 text-xs font-semibold bg-white/70 rounded-2xl border border-amber-200/70">
                     Không có học sinh nào thuộc nhóm bộ lọc này.
                   </div>
                 )
@@ -911,8 +969,8 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                         key={st.studentName}
                         className={`p-3.5 rounded-2xl border transition-all space-y-2.5 ${
                           isSelected
-                            ? 'bg-amber-50/70 border-amber-300 ring-2 ring-amber-400/40 shadow-xs'
-                            : 'bg-slate-50/70 hover:bg-slate-50 border-slate-200'
+                            ? 'bg-amber-50 border-red-400 ring-2 ring-red-400/30 shadow-sm'
+                            : 'bg-white/95 hover:bg-white border-amber-200/90 shadow-2xs'
                         }`}
                       >
                         {/* Student Name & Warning Badges */}
@@ -1451,8 +1509,8 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
 
             {/* Advice Content Body */}
             <div className="p-6 flex-1 overflow-y-auto space-y-4">
-              {aiLoading ? (
-                <div className="py-14 text-center space-y-4">
+              {aiLoading && !aiAdvice ? (
+                <div className="py-12 text-center space-y-4">
                   <Loader2 className="w-10 h-10 animate-spin text-[#00529C] mx-auto" />
                   <div className="space-y-1">
                     <p className="font-extrabold text-slate-800 text-sm">
@@ -1479,8 +1537,16 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                   </button>
                 </div>
               ) : (
-                <div className="text-xs text-slate-800 leading-relaxed space-y-3 bg-slate-50/70 p-5 rounded-2xl border border-slate-200 whitespace-pre-line font-sans">
-                  <ReactMarkdown>{aiAdvice}</ReactMarkdown>
+                <div className="space-y-3">
+                  <div className="text-xs text-slate-800 leading-relaxed space-y-3 bg-slate-50/70 p-5 rounded-2xl border border-slate-200 whitespace-pre-line font-sans">
+                    <ReactMarkdown>{aiAdvice}</ReactMarkdown>
+                  </div>
+                  {aiLoading && (
+                    <div className="flex items-center gap-2 text-xs text-[#00529C] font-semibold px-2">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Đang hoàn thiện nội dung đề xuất...</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1495,18 +1561,24 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                 {aiAdvice && !aiLoading && (
                   <button
                     type="button"
-                    onClick={handleCopyAdvice}
-                    className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-2xs"
+                    onClick={handleDownloadWord}
+                    disabled={wordExporting}
+                    className="px-3.5 py-2 bg-white hover:bg-blue-50 text-[#00529C] border border-blue-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer active:scale-95 shadow-2xs disabled:opacity-60"
                   >
-                    {copiedSuccess ? (
+                    {wordExporting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-[#00529C]" />
+                        <span>Đang tạo file Word...</span>
+                      </>
+                    ) : wordExportedSuccess ? (
                       <>
                         <Check className="w-4 h-4 text-emerald-600" />
-                        <span className="text-emerald-700">Đã sao chép!</span>
+                        <span className="text-emerald-700">Đã tải file Word!</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-4 h-4 text-slate-600" />
-                        <span>Sao chép đề xuất</span>
+                        <Download className="w-4 h-4 text-[#00529C]" />
+                        <span>Tải về file word</span>
                       </>
                     )}
                   </button>

@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'path';
 import crypto from 'crypto';
 import os from 'os';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 import {
   INITIAL_CLASSES, INITIAL_CATEGORIES, INITIAL_WEEKS, INITIAL_RULE_CONFIG,
@@ -721,16 +721,48 @@ app.get('/api/sheets/status',async(_req,res)=>{try{await ensureSeeded();res.json
 app.post('/api/sheets/apps-script-proxy',async(_req,res)=>res.status(410).json({success:false,error:'Google Apps Script đã được loại bỏ. Hệ thống hiện dùng Supabase PostgreSQL.'}));
 
 async function aiContextStore() { return await loadStore(); }
+function getConsultationDateInfo(profile: any) {
+  const vnParts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).formatToParts(new Date());
+  const defaultDay = vnParts.find((p) => p.type === 'day')?.value || '01';
+  const defaultMonth = vnParts.find((p) => p.type === 'month')?.value || '01';
+  const defaultYear = vnParts.find((p) => p.type === 'year')?.value || String(new Date().getFullYear());
+
+  const dateSlash = typeof profile?.consultationDate === 'string' && profile.consultationDate.trim()
+    ? profile.consultationDate.trim()
+    : `${defaultDay}/${defaultMonth}/${defaultYear}`;
+
+  const dateText = typeof profile?.consultationDateText === 'string' && profile.consultationDateText.trim()
+    ? profile.consultationDateText.trim()
+    : `Tân An, ngày ${defaultDay} tháng ${defaultMonth} năm ${defaultYear}`;
+
+  return { dateSlash, dateText };
+}
+
+function sanitizeAdviceText(text: string): string {
+  return text
+    .replace(/tỉnh\s+Đồng\s+Tháp/gi, 'Tân An')
+    .replace(/TP\.?\s*Cao\s*Lãnh\s*,?\s*(tỉnh\s*)?Đồng\s*Tháp/gi, 'Tân An')
+    .replace(/Đồng\s+Tháp/gi, 'Tân An');
+}
+
 function generatePedagogicalAdvice(profile: any): string {
   const { studentName, className, homeroomTeacher, absentCP = 0, absentKP = 0, totalAbsent = 0, isHighAlertAbsent, disciplinePenalty = 0, totalPenalty = 0, frequentIssuesSummary = '', weeks = [] } = profile;
+  const { dateText } = getConsultationDateInfo(profile);
 
   const weekStr = Array.isArray(weeks) && weeks.length > 0 ? weeks.join(', ') : 'Chưa xác định';
   const hasAbsenceHighAlert = totalAbsent >= 45 || isHighAlertAbsent;
   const hasPenaltyIssue = totalPenalty >= 5 || disciplinePenalty >= 5;
 
   return `### BẢN ĐỀ XUẤT BIỆN PHÁP SƯ PHẠM DÀNH CHO GVCN
+*${dateText}*
 *(Theo chuẩn Kỷ luật tích cực - Thông tư số 15/2026/TT-BGDĐT do Bộ GD&ĐT ban hành ngày 24/03/2026)*
 
+**Trường:** THPT Nguyễn Quang Diêu (Tân An)
 **Học sinh:** ${studentName} | **Chi đoàn:** ${className} | **GVCN:** ${homeroomTeacher || 'Chưa cập nhật'}
 **Hồ sơ vi phạm lũy kế:** ${totalAbsent > 0 ? `Vắng: ${absentCP} có phép, ${absentKP} không phép (Tổng ${totalAbsent} lượt).` : 'Chuyên cần: Không vắng.'} ${frequentIssuesSummary ? `Lỗi nề nếp: ${frequentIssuesSummary}.` : ''} Điểm trừ lũy kế: -${totalPenalty}đ (Tuần: ${weekStr}).
 
@@ -750,7 +782,7 @@ ${hasPenaltyIssue ? `- **Về nề nếp kỷ luật:** Tổng điểm trừ lũ
 #### 3. Kế hoạch phối hợp với Phụ huynh học sinh
 - **Hình thức:** Trao đổi trực tiếp hoặc liên hệ điện thoại với tinh thần cộng tác, đồng hành giáo dục.
 - **Nội dung làm việc:**
-  + Thông tin khách quan, chính xác số liệu vi phạm từ hệ thống nề nếp trường THPT Nguyễn Quang Diêu.
+  + Thông tin khách quan, chính xác số liệu vi phạm từ hệ thống nề nếp trường THPT Nguyễn Quang Diêu (Tân An).
   + Thống nhất với gia đình về biện pháp quản lý thời gian sinh hoạt, giấc ngủ và việc sử dụng thiết bị công nghệ của học sinh.
   + Thiết lập kênh cập nhật tiến bộ 2 chiều hàng tuần giữa phụ huynh và GVCN.
 
@@ -770,13 +802,33 @@ app.post('/api/ai/suggest-measures', async (req, res) => {
     return res.status(400).json({ error: 'Thiếu thông tin tên học sinh cần tư vấn' });
   }
 
+  const wantsStream = req.query.stream === '1' || profile.stream === true;
+  const { dateSlash, dateText } = getConsultationDateInfo(profile);
+
+  const sendFallback = () => {
+    const advice = sanitizeAdviceText(generatePedagogicalAdvice(profile));
+    if (wantsStream) {
+      if (!res.headersSent) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+      }
+      res.write(`data: ${JSON.stringify({ chunk: advice })}\n\n`);
+      res.write(`data: ${JSON.stringify({ done: true, source: 'pedagogical_engine' })}\n\n`);
+      res.end();
+    } else {
+      res.json({
+        success: true,
+        advice,
+        source: 'pedagogical_engine',
+      });
+    }
+  };
+
   const key = process.env.GEMINI_API_KEY;
   if (!key) {
-    return res.json({
-      success: true,
-      advice: generatePedagogicalAdvice(profile),
-      source: 'pedagogical_engine',
-    });
+    return sendFallback();
   }
 
   try {
@@ -791,35 +843,65 @@ app.post('/api/ai/suggest-measures', async (req, res) => {
 
     const is45Absent = (profile.totalAbsent || 0) >= 45 || profile.isHighAlertAbsent;
 
-    const prompt = `Bạn là cố vấn sư phạm và chuyên gia tâm lý học đường giàu kinh nghiệm tại trường THPT Nguyễn Quang Diêu.
-Hãy phân tích hồ sơ và soạn thảo bản "ĐỀ XUẤT BIỆN PHÁP SƯ PHẠM DÀNH CHO GIÁO VIÊN CHỦ NHIỆM (GVCN)" theo chuẩn Kỷ luật tích cực quy định tại Thông tư số 15/2026/TT-BGDĐT do Bộ Giáo dục và Đào tạo ban hành ngày 24/03/2026.
+    const prompt = `Bạn là cố vấn sư phạm Trường THPT Nguyễn Quang Diêu tại **Tân An** (TUYỆT ĐỐI KHÔNG ghi hoặc nhắc đến "Đồng Tháp"; mọi địa danh địa phương đều phải ghi là **Tân An**).
+Hãy soạn ngắn gọn, súc tích, thực tế bản "ĐỀ XUẤT BIỆN PHÁP SƯ PHẠM DÀNH CHO GVCN" theo chuẩn Kỷ luật tích cực - Thông tư số 15/2026/TT-BGDĐT (ban hành ngày 24/03/2026).
+
+Thông tin đầu văn bản bắt buộc ghi đúng ngày tư vấn hôm nay: *${dateText}* (ngày tư vấn: ${dateSlash}).
 
 Hồ sơ học sinh:
-- Họ và tên học sinh: ${profile.studentName}
-- Chi đoàn: ${profile.className} ${profile.grade ? `(Khối ${profile.grade})` : ''}
-- Giáo viên chủ nhiệm: ${profile.homeroomTeacher || 'Chưa cập nhật'}
-- Thống kê chuyên cần: ${profile.absentCP || 0} lượt có phép (CP), ${profile.absentKP || 0} lượt không phép (KP) -> Tổng: ${profile.totalAbsent || 0} lượt. ${is45Absent ? '[CẢNH BÁO CAO: Học sinh vắng từ 45 lượt trở lên]' : '[LƯU Ý: Dưới 45 lượt vắng, không gắn nhãn Cảnh báo cao ngay cả khi có lượt vắng KP]'}
-- Thống kê nề nếp: ${profile.frequentIssuesSummary || 'Không có vi phạm nề nếp khác'}
-- Các tuần vi phạm: ${Array.isArray(profile.weeks) && profile.weeks.length > 0 ? profile.weeks.join(', ') : 'Chưa có'}
-- Tổng điểm trừ thi đua: -${profile.totalPenalty || 0} điểm
+- Họ và tên: ${profile.studentName} | Chi đoàn: ${profile.className}${profile.grade ? ` (Khối ${profile.grade})` : ''} | GVCN: ${profile.homeroomTeacher || 'Chưa cập nhật'}
+- Chuyên cần: ${profile.absentCP || 0} CP, ${profile.absentKP || 0} KP (Tổng: ${profile.totalAbsent || 0} lượt). ${is45Absent ? '[CẢNH BÁO CAO: vắng ≥ 45 lượt]' : '[Dưới 45 lượt vắng: KHÔNG gắn Cảnh báo cao]'}
+- Nề nếp: ${profile.frequentIssuesSummary || 'Không có'} | Tuần: ${Array.isArray(profile.weeks) && profile.weeks.length > 0 ? profile.weeks.join(', ') : 'Chưa có'} | Điểm trừ: -${profile.totalPenalty || 0}đ
 
-Yêu cầu nội dung:
-1. Áp dụng chuẩn Kỷ luật tích cực theo Thông tư số 15/2026/TT-BGDĐT ngày 24/03/2026 của Bộ GD&ĐT: Tôn trọng nhân phẩm, thấu hiểu nguyên nhân, không chỉ trích trước tập thể, giáo dục hướng đến sự thay đổi hành vi tích cực.
-2. Quy định vắng học: Chỉ xem là tình trạng khẩn cấp ("Cảnh báo cao") khi tổng số lượt vắng đạt từ 45 lượt trở lên (ngưỡng tối đa theo quy định); nếu dưới 45 lượt thì chỉ nhắc nhở chuyên cần bình thường.
-3. Cấu trúc bài bản gồm 5 phần:
-   - 1. Đánh giá sơ bộ tình hình & Nguyên nhân tiềm ẩn
-   - 2. Kế hoạch đối thoại riêng với học sinh (Phương pháp Kỷ luật tích cực)
-   - 3. Kế hoạch phối hợp với Phụ huynh học sinh
-   - 4. Giải pháp sư phạm & Nâng đỡ tại Chi đoàn
-   - 5. Lộ trình can thiệp giáo dục theo Thông tư 15/2026/TT-BGDĐT
+Yêu cầu cấu trúc đúng 5 mục ngắn gọn, gạch đầu dòng rõ ràng để GVCN áp dụng ngay:
+1. **Đánh giá sơ bộ & Nguyên nhân tiềm ẩn**
+2. **Kế hoạch đối thoại riêng với học sinh** (Kỷ luật tích cực, không phê bình trước lớp)
+3. **Kế hoạch phối hợp với Phụ huynh**
+4. **Giải pháp nâng đỡ tại Chi đoàn**
+5. **Lộ trình theo Thông tư 15/2026/TT-BGDĐT**
 
-Phong cách viết: Sư phạm, nhân văn, thực tiễn, giúp GVCN THPT dễ dàng áp dụng ngay.`;
+Cuối văn bản nếu có dòng địa danh ngày ký cũng ghi đúng: *${dateText}*. Không viết dài dòng lý thuyết.`;
+
+    if (wantsStream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+
+      const stream = await ai.models.generateContentStream({
+        model: 'gemini-3.8-flash',
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        config: {
+          thinkingConfig: {
+            thinkingLevel: ThinkingLevel.LOW,
+          },
+        },
+      });
+
+      let hasContent = false;
+      for await (const chunk of stream) {
+        const chunkText = chunk.text;
+        if (chunkText) {
+          hasContent = true;
+          res.write(`data: ${JSON.stringify({ chunk: sanitizeAdviceText(chunkText) })}\n\n`);
+        }
+      }
+
+      if (!hasContent) {
+        res.write(`data: ${JSON.stringify({ chunk: sanitizeAdviceText(generatePedagogicalAdvice(profile)) })}\n\n`);
+      }
+      res.write(`data: ${JSON.stringify({ done: true, source: 'gemini' })}\n\n`);
+      res.end();
+      return;
+    }
 
     const r = await ai.models.generateContent({
       model: 'gemini-3.8-flash',
       contents: [{ role: 'user', parts: [{ text: prompt }] }],
       config: {
-        temperature: 0.4,
+        thinkingConfig: {
+          thinkingLevel: ThinkingLevel.LOW,
+        },
       },
     });
 
@@ -830,16 +912,12 @@ Phong cách viết: Sư phạm, nhân văn, thực tiễn, giúp GVCN THPT dễ 
 
     res.json({
       success: true,
-      advice: aiText,
+      advice: sanitizeAdviceText(aiText),
       source: 'gemini',
     });
   } catch (err: any) {
     console.warn('[Gemini suggest-measures fallback]', err?.message || err);
-    res.json({
-      success: true,
-      advice: generatePedagogicalAdvice(profile),
-      source: 'pedagogical_engine',
-    });
+    return sendFallback();
   }
 });
 

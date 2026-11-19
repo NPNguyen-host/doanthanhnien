@@ -768,6 +768,15 @@ export interface StudentAttentionProfile {
   totalPenalty: number;
   weeks: number[];
   frequentIssuesSummary: string;
+  consultationDate?: string;
+  consultationDateText?: string;
+}
+
+function sanitizeAdviceLocation(text: string): string {
+  return text
+    .replace(/tỉnh\s+Đồng\s+Tháp/gi, 'Tân An')
+    .replace(/TP\.?\s*Cao\s*Lãnh\s*,?\s*(tỉnh\s*)?Đồng\s*Tháp/gi, 'Tân An')
+    .replace(/Đồng\s+Tháp/gi, 'Tân An');
 }
 
 export async function apiSuggestMeasures(profile: StudentAttentionProfile): Promise<{
@@ -782,5 +791,86 @@ export async function apiSuggestMeasures(profile: StudentAttentionProfile): Prom
     },
     body: JSON.stringify(profile),
   });
-  return parseJsonResponse(res, 'Không thể tạo đề xuất biện pháp xử lý từ AI');
+  const data = await parseJsonResponse(res, 'Không thể tạo đề xuất biện pháp xử lý từ AI');
+  return {
+    ...data,
+    advice: sanitizeAdviceLocation(data?.advice || ''),
+  };
 }
+
+export async function apiSuggestMeasuresStream(
+  profile: StudentAttentionProfile,
+  onProgress: (accumulatedAdvice: string) => void
+): Promise<{
+  advice: string;
+  source?: 'gemini' | 'pedagogical_engine';
+}> {
+  const res = await fetch('/api/ai/suggest-measures?stream=1', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ ...profile, stream: true }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`Không thể tạo đề xuất biện pháp xử lý từ AI (Mã lỗi ${res.status})`);
+  }
+
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('text/event-stream') || !res.body) {
+    const json = await parseJsonResponse(res, 'Không thể tạo đề xuất biện pháp xử lý từ AI');
+    const clean = sanitizeAdviceLocation(json?.advice || '');
+    onProgress(clean);
+    return { advice: clean, source: json?.source };
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let accumulated = '';
+  let source: 'gemini' | 'pedagogical_engine' | undefined;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const jsonStr = trimmed.slice(5).trim();
+      if (!jsonStr) continue;
+      try {
+        const evt = JSON.parse(jsonStr);
+        if (evt.chunk) {
+          accumulated = sanitizeAdviceLocation(accumulated + evt.chunk);
+          onProgress(accumulated);
+        }
+        if (evt.source) {
+          source = evt.source;
+        }
+      } catch {
+        // Ignore partial line parse errors
+      }
+    }
+  }
+
+  if (buffer.trim().startsWith('data:')) {
+    try {
+      const evt = JSON.parse(buffer.trim().slice(5).trim());
+      if (evt.chunk) {
+        accumulated = sanitizeAdviceLocation(accumulated + evt.chunk);
+        onProgress(accumulated);
+      }
+      if (evt.source) source = evt.source;
+    } catch {
+      // Ignore
+    }
+  }
+
+  return { advice: accumulated, source };
+}
+
