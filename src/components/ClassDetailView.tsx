@@ -873,7 +873,7 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Hay vắng ({countAbsent})
+                  Vắng ({countAbsent})
                 </button>
                 <button
                   type="button"
@@ -884,7 +884,7 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  Hay vi phạm ({countViolator})
+                  Vi phạm ({countViolator})
                 </button>
               </div>
 
