@@ -564,7 +564,28 @@ app.delete('/api/notifications',async(_req,res)=>{await replaceCollection('notif
 app.post('/api/notifications',async(req,res)=>{await addNotification(req.body||{});res.json({success:true,notifications:(await loadStore()).notifications});});
 app.get('/api/audit-logs',async(req,res)=>{const u=await requireAuth(req,res,'admin');if(!u)return;const store=await loadStore();res.json({success:true,logs:store.auditLogs.slice().reverse()});});
 
-app.post('/api/weeks',async(req,res)=>{const u=await requireAuth(req,res,'admin');if(!u)return;const item=req.body as WeekInfo;await upsertRecord('weeks',String(item.weekNumber),item);res.json({success:true,store:await loadStore()});});
+app.post('/api/weeks',async(req,res)=>{
+  const u=await requireAuth(req,res,'admin');
+  if(!u)return;
+  const { preventOverwrite, ...rawItem } = req.body || {};
+  const item = rawItem as WeekInfo;
+  const targetNum = Number(item.weekNumber);
+  if (!Number.isFinite(targetNum) || targetNum < 1) {
+    return res.status(400).json({ error: 'Số tuần học không hợp lệ.' });
+  }
+  item.weekNumber = targetNum;
+  if (preventOverwrite) {
+    const store = await loadStore();
+    const existing = store.weeks.find((w) => Number(w.weekNumber) === targetNum);
+    if (existing) {
+      return res.status(409).json({
+        error: `Tuần ${targetNum} (${existing.startDate} - ${existing.endDate}) đã tồn tại! Không cho phép tạo trùng hoặc ghi đè lên tuần học đã có.`,
+      });
+    }
+  }
+  await upsertRecord('weeks',String(item.weekNumber),item);
+  res.json({success:true,store:await loadStore()});
+});
 app.delete('/api/weeks/:weekNumber',async(req,res)=>{
   const u=await requireAuth(req,res,'admin');
   if(!u)return;

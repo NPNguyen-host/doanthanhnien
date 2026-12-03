@@ -23,6 +23,7 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  ExternalLink,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -739,7 +740,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
             <AlertTriangle className="w-8 h-8 text-amber-300" />
           </div>
           <div>
-            <h2 className="text-2xl font-extrabold text-white tracking-tight uppercase">SỔ VI PHẠM NỀ NẾP</h2>
+            <h2 className="text-2xl font-extrabold text-white tracking-tight uppercase">SỔ VI PHẠM</h2>
             <p className="text-xs text-blue-100 mt-1">
               {hasViphamPerm ? (
                 <span>
@@ -753,7 +754,7 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
         </div>
 
         {/* Login notice or User status */}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {!user ? (
             <button
               type="button"
@@ -799,6 +800,17 @@ export const InfractionsListView: React.FC<InfractionsListViewProps> = ({
               </button>
             </div>
           )}
+
+          <a
+            href="https://angiang01-my.sharepoint.com/:x:/g/personal/npnguyen_angiang_itrithuc_vn/IQB6DnUrI7lmQpiDGdFN6jIgAR5R6nstvKH5JBOMSu4StiI?e=By72k1"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="bg-sky-500/25 hover:bg-sky-500/40 text-white px-4 py-2.5 rounded-2xl text-xs font-bold flex items-center gap-2 cursor-pointer transition-all border border-sky-300/40 shadow-xs shrink-0 active:scale-95"
+            title="Mở bảng theo dõi xem trước vi phạm"
+          >
+            <ExternalLink className="w-4 h-4 text-sky-300 shrink-0" />
+            <span>Xem trước vi phạm</span>
+          </a>
 
           <button
             onClick={exportExcel}

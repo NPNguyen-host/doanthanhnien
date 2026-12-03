@@ -352,6 +352,19 @@ export async function apiSaveWeek(weekInfo: WeekInfo, token: string): Promise<St
   return data.store;
 }
 
+export async function apiCreateWeek(weekInfo: WeekInfo, token: string): Promise<StoreData> {
+  const res = await fetch('/api/weeks', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ ...weekInfo, preventOverwrite: true }),
+  });
+  const data = await parseJsonResponse(res, 'Không thể tạo tuần học mới');
+  return data.store;
+}
+
 export async function apiSaveCategory(cat: InfractionCategory, token: string): Promise<StoreData> {
   const res = await fetch('/api/categories', {
     method: 'POST',
