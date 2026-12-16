@@ -1188,10 +1188,7 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
                 Tân An, {formatStatsDate(periodEndDate)}
               </div>
               <div className="font-black text-slate-900 uppercase text-[11px]">
-                TM. BAN QUẢN LÝ TỰ HỌC
-              </div>
-              <div className="font-bold text-slate-800 text-[10.5px] uppercase">
-                PHÓ TRƯỞNG BAN
+                TUQ. BAN QUẢN LÝ TỰ HỌC
               </div>
               <div className="text-[10px] text-slate-400 italic py-2.5">(Đã ký)</div>
               <div className="font-black text-slate-900 text-[11px] uppercase">

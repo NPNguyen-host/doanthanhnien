@@ -335,8 +335,8 @@ export const AdminDataManager: React.FC<AdminDataManagerProps> = ({
                 onChange={(e) => setClsGroup(e.target.value as GroupType)}
                 className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00529C]"
               >
-                <option value="Nhóm I">Nhóm I (12 Chi đoàn)</option>
-                <option value="Nhóm II">Nhóm II (11 Chi đoàn)</option>
+                <option value="Nhóm I">Nhóm I ({classes.filter((c) => c.group?.trim() === 'Nhóm I').length} Chi đoàn)</option>
+                <option value="Nhóm II">Nhóm II ({classes.filter((c) => c.group?.trim() === 'Nhóm II').length} Chi đoàn)</option>
               </select>
             </div>
 

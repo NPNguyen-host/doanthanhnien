@@ -1,4 +1,19 @@
-import { ClassItem, InfractionRecord, SDBScore, ClassWeeklySummary } from '../types';
+import { ClassItem, InfractionRecord, SDBScore, ClassWeeklySummary, GroupType } from '../types';
+
+export function normalizeClassGroup(group?: string): GroupType {
+  const clean = (group || '').trim().toLowerCase();
+  if (
+    clean === 'nhóm ii' ||
+    clean === 'nhom ii' ||
+    clean === 'nhóm 2' ||
+    clean === 'nhom 2' ||
+    clean === 'ii' ||
+    clean === '2'
+  ) {
+    return 'Nhóm II';
+  }
+  return 'Nhóm I';
+}
 
 export function calculateWeeklySummaries(
   weekNumber: number,
@@ -73,7 +88,7 @@ export function calculateWeeklySummaries(
     return {
       classId: cls.id,
       className: cls.name,
-      group: cls.group,
+      group: normalizeClassGroup(cls.group),
       grade: cls.grade,
       sdbScore,
       dutyScore,
@@ -164,12 +179,12 @@ export function calculateWeeklySummaries(
   };
 
   const group1 = processGroup(
-    rawSummaries.filter((s) => s.group === 'Nhóm I'),
+    rawSummaries.filter((s) => normalizeClassGroup(s.group) === 'Nhóm I'),
     'T1',
     'F1'
   );
   const group2 = processGroup(
-    rawSummaries.filter((s) => s.group === 'Nhóm II'),
+    rawSummaries.filter((s) => normalizeClassGroup(s.group) === 'Nhóm II'),
     'T2',
     'F2'
   );
@@ -210,8 +225,8 @@ export function generateReportStats(summaries: ClassWeeklySummary[]) {
     .map((c) => c.className);
 
   // Group top & bottom
-  const group1 = summaries.filter((c) => c.group === 'Nhóm I');
-  const group2 = summaries.filter((c) => c.group === 'Nhóm II');
+  const group1 = summaries.filter((c) => normalizeClassGroup(c.group) === 'Nhóm I');
+  const group2 = summaries.filter((c) => normalizeClassGroup(c.group) === 'Nhóm II');
 
   const topG1 = group1.filter((c) => c.rank === 1).map((c) => c.className);
   const topG2 = group2.filter((c) => c.rank === 1).map((c) => c.className);

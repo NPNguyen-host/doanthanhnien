@@ -21,7 +21,6 @@ import {
   ShieldAlert,
   X,
   Trophy,
-  UserX,
 } from 'lucide-react';
 import { UserSession, SchoolInfo } from '../types';
 import logoDoanImg from '../assets/images/logodoan.png';
@@ -79,7 +78,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
-  const navItems = [
+  const navItems: Array<{
+    id: string;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    onClick?: () => void;
+    href?: string;
+  }> = [
     {
       id: 'dashboard',
       label: 'Tổng quan',
@@ -97,12 +102,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
       label: 'Sổ điểm SĐB',
       icon: BookOpen,
       onClick: () => onChangeTab('sdb'),
-    },
-    {
-      id: 'so-luot-vang',
-      label: 'Sổ lượt vắng',
-      icon: UserX,
-      href: 'https://script.google.com/macros/s/AKfycbzcQCN2YyA5yWP3ugJ2XdjS8Fcs9QgnamKDecw6pkmHpQsG5WIDhO-CtSfIRt7yE6s1/exec',
     },
     {
       id: 'self-study',

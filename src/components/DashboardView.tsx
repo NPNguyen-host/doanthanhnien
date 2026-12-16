@@ -768,8 +768,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             className="w-full bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 outline-none focus:ring-2 focus:ring-[#1976D2] cursor-pointer"
           >
             <option value="ALL">Tất cả các Nhóm (I & II)</option>
-            <option value="Nhóm I">Nhóm I (12 Chi đoàn)</option>
-            <option value="Nhóm II">Nhóm II (11 Chi đoàn)</option>
+            <option value="Nhóm I">Nhóm I ({classes.filter((c) => c.group?.trim() === 'Nhóm I').length} Chi đoàn)</option>
+            <option value="Nhóm II">Nhóm II ({classes.filter((c) => c.group?.trim() === 'Nhóm II').length} Chi đoàn)</option>
           </select>
         </div>
 

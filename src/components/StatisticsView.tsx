@@ -1245,10 +1245,7 @@ export const StatisticsView: React.FC<StatisticsViewProps> = ({
                     Tân An, {formatStatsDate(periodEndDate)}
                   </p>
                   <p className="font-black uppercase text-slate-900 text-xs">
-                    TM. {schoolInfo?.subUnitName || 'BAN QUẢN LÝ NỀ NẾP HỌC SINH'}
-                  </p>
-                  <p className="font-black uppercase text-slate-900 text-xs">
-                    {schoolInfo?.adminPosition ? `PHÓ TRƯỞNG BAN` : 'PHÓ TRƯỞNG BAN'}
+                    TUQ. {schoolInfo?.subUnitName || 'BAN QUẢN LÝ NỀ NẾP HỌC SINH'}
                   </p>
                   <div className="h-9 flex items-center justify-center italic text-slate-400 font-serif text-xs my-0.5">
                     (Đã ký)

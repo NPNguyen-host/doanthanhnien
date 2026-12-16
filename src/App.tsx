@@ -709,6 +709,7 @@ export default function App() {
             <WeeklyReportView
               weekInfo={currentWeekInfo}
               summaries={currentWeekSummaries}
+              classes={classes}
               schoolInfo={schoolInfo}
               infractions={infractions}
               user={currentUser}
@@ -862,7 +863,7 @@ export default function App() {
 
             {/* Right: Copyright - Hidden on smartphone devices */}
             <div className="hidden sm:block text-[11px] sm:text-xs text-slate-300 whitespace-nowrap">
-              © 2026 - All rights reserved
+              © 2025 - All rights reserved
             </div>
           </div>
         </footer>

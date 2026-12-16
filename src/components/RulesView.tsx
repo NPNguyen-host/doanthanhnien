@@ -168,7 +168,7 @@ export const RulesView: React.FC<RulesViewProps> = ({ categories, ruleConfig }) 
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
             <input
               type="text"
-              placeholder="Tìm mã lỗi, quy định hoặc tên vi phạm..."
+              placeholder="Tìm nội dung vi phạm..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="w-full bg-[#f5f5f0] border border-[#e5e5df] rounded-xl pl-8 pr-3 py-1.5 text-xs text-[#2d2d2a] focus:bg-white focus:outline-none"
@@ -180,87 +180,43 @@ export const RulesView: React.FC<RulesViewProps> = ({ categories, ruleConfig }) 
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-[#f5f5f0] text-stone-800 font-bold uppercase tracking-wider border-b border-[#d5d5cd]">
-                <th className="py-3 px-3 w-12 text-center border-r border-[#e5e5df]">TT</th>
-                <th className="py-3 px-3 w-28 text-center border-r border-[#e5e5df]">MÃ LỖI</th>
-                <th className="py-3 px-3 w-2/5 border-r border-[#e5e5df] text-center justify-center">NỘI DUNG CHI TIẾT QUY ĐỊNH</th>
-                <th className="py-3 px-3 border-r border-[#e5e5df] text-center justify-center">NỘI DUNG VI PHẠM</th>
-                <th className="py-3 px-3 text-right w-36 font-bold text-red-600 text-center justify-center">ĐIỂM TRỪ / LƯỢT</th>
+                <th className="py-3 px-3 w-16 text-center border-r border-[#e5e5df]">TT</th>
+                <th className="py-3 px-4 border-r border-[#e5e5df] text-center justify-center">NỘI DUNG VI PHẠM</th>
+                <th className="py-3 px-4 w-44 font-bold text-red-600 text-center justify-center">ĐIỂM TRỪ / LƯỢT</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e5e5df] font-medium text-[#2d2d2a]">
-              {filteredGroups.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-8 text-center text-stone-500 italic">
-                    Không tìm thấy quy định phù hợp với từ khóa "{searchTerm}"
-                  </td>
-                </tr>
-              ) : (
-                filteredGroups.map(({ rule, items }) => {
-                  const rowCount = items.length > 0 ? items.length : 1;
+              {(() => {
+                const flattenedItems = filteredGroups.flatMap((g) => g.items);
+                if (flattenedItems.length === 0) {
+                  return (
+                    <tr>
+                      <td colSpan={3} className="py-8 text-center text-stone-500 italic">
+                        Không tìm thấy quy định phù hợp với từ khóa "{searchTerm}"
+                      </td>
+                    </tr>
+                  );
+                }
 
-                  if (items.length === 0) {
-                    return (
-                      <tr key={rule.code} className="hover:bg-[#fcfcf9] transition-colors border-b border-[#e5e5df]">
-                        <td className="py-3 px-3 text-center justify-center font-bold text-stone-500 border-r border-[#e5e5df] bg-white">
-                          {rule.tt}
-                        </td>
-                        <td className="py-3 px-3 text-center justify-center font-mono font-bold text-stone-800 border-r border-[#e5e5df] bg-[#f5f5f0]/40 whitespace-nowrap">
-                          {rule.code}
-                        </td>
-                        <td className="py-3 px-3 text-stone-700 font-medium border-r border-[#e5e5df] bg-white leading-relaxed justify-center">
-                          {rule.detail}
-                        </td>
-                        <td className="py-3 px-3 text-stone-400 italic border-r border-[#e5e5df]">
-                          (Chưa có nội dung vi phạm cụ thể)
-                        </td>
-                        <td className="py-3 px-3 text-center justify-center font-mono text-stone-400">
-                          -
-                        </td>
-                      </tr>
-                    );
-                  }
+                return flattenedItems.map((cat, idx) => {
+                  const points = cat.penaltyPoints;
+                  const penaltyStr = points > 0 ? `-${points}` : '0';
 
-                  return items.map((cat, itemIdx) => {
-                    const points = cat.penaltyPoints;
-                    const penaltyStr = points > 0 ? `-${points}` : '0';
-
-                    return (
-                      <tr key={cat.id || `${rule.code}_${itemIdx}`} className="hover:bg-[#fcfcf9] transition-colors border-b border-[#e5e5df]">
-                        {itemIdx === 0 && (
-                          <>
-                            <td
-                              rowSpan={rowCount}
-                              className="py-3 px-3 text-center justify-center font-bold text-stone-500 border-r border-[#e5e5df] align-top bg-white"
-                            >
-                              {rule.tt}
-                            </td>
-                            <td
-                              rowSpan={rowCount}
-                              className="py-3 px-3 text-center font-mono font-bold text-stone-800 border-r border-[#e5e5df] align-top bg-[#f5f5f0]/40 whitespace-nowrap"
-                            >
-                              <span className="inline-block px-2 py-0.5 rounded font-mono font-bold bg-[#f5f5f0] text-stone-800 border border-stone-200">
-                                {rule.code}
-                              </span>
-                            </td>
-                            <td
-                              rowSpan={rowCount}
-                              className="py-3 px-3 font-semibold text-stone-800 border-r border-[#e5e5df] align-top bg-white leading-relaxed"
-                            >
-                              {rule.detail}
-                            </td>
-                          </>
-                        )}
-                        <td className="py-3 px-3 font-bold text-[#1a1a1a] border-r border-[#e5e5df]">
-                          {cat.name}
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono font-bold text-red-600 text-sm">
-                          {penaltyStr}
-                        </td>
-                      </tr>
-                    );
-                  });
-                })
-              )}
+                  return (
+                    <tr key={cat.id || `rule_cat_${idx}`} className="hover:bg-[#fcfcf9] transition-colors border-b border-[#e5e5df]">
+                      <td className="py-3 px-3 text-center font-bold text-stone-500 border-r border-[#e5e5df] bg-white">
+                        {idx + 1}
+                      </td>
+                      <td className="py-3 px-4 font-bold text-[#1a1a1a] border-r border-[#e5e5df]">
+                        {cat.name}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-red-600 text-sm">
+                        {penaltyStr}
+                      </td>
+                    </tr>
+                  );
+                });
+              })()}
             </tbody>
           </table>
         </div>

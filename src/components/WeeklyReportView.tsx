@@ -1,23 +1,31 @@
 import React, { useState, useMemo } from 'react';
 import { Download, FileText, Loader2, Flag, CheckCircle2, Lock, AlertCircle, ShieldAlert, Eye } from 'lucide-react';
 import html2pdf from 'html2pdf.js';
-import { ClassWeeklySummary, WeekInfo, SchoolInfo, InfractionRecord, UserSession, isWeekFlagLocked } from '../types';
-import { generateReportStats } from '../utils/calculation';
+import { ClassItem, ClassWeeklySummary, WeekInfo, SchoolInfo, InfractionRecord, UserSession, isWeekFlagLocked } from '../types';
+import { generateReportStats, normalizeClassGroup } from '../utils/calculation';
 
 interface WeeklyReportViewProps {
   weekInfo?: WeekInfo;
   summaries: ClassWeeklySummary[];
+  classes?: ClassItem[];
   schoolInfo?: SchoolInfo;
   infractions?: InfractionRecord[];
   user?: UserSession | null;
 }
 
-export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({ weekInfo, summaries, schoolInfo, infractions, user }) => {
+export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({ weekInfo, summaries, classes, schoolInfo, infractions, user }) => {
   const [isGeneratingPDF, setIsGeneratingPDF] = useState(false);
   const stats = generateReportStats(summaries);
 
-  const group1Summaries = summaries.filter((s) => s.group === 'Nhóm I');
-  const group2Summaries = summaries.filter((s) => s.group === 'Nhóm II');
+  const group1Summaries = summaries.filter((s) => normalizeClassGroup(s.group) === 'Nhóm I');
+  const group2Summaries = summaries.filter((s) => normalizeClassGroup(s.group) === 'Nhóm II');
+  const group1Count = classes && classes.length > 0
+    ? classes.filter((c) => normalizeClassGroup(c.group) === 'Nhóm I').length
+    : group1Summaries.length;
+  const group2Count = classes && classes.length > 0
+    ? classes.filter((c) => normalizeClassGroup(c.group) === 'Nhóm II').length
+    : group2Summaries.length;
+  const totalClassesCount = classes && classes.length > 0 ? classes.length : summaries.length;
 
   // Sắp xếp lớp theo thứ tự tự nhiên (10A1, 10A2,... 11A1, 11A2,...) cho mục 2 Báo cáo trực tuần
   const section2Summaries = [...summaries].sort((a, b) => {
@@ -398,7 +406,7 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({ weekInfo, su
                 <span>Quy định hiển thị dữ liệu:</span>
               </div>
               <ul className="list-disc pl-5 space-y-1 text-amber-800/90 font-medium">
-                <li>Báo cáo trực tuần, tổng hợp vi phạm 23 chi đoàn và bảng điểm thi đua chỉ được hiển thị chính thức sau khi điểm thi đua dưới cờ được khóa.</li>
+                <li>Báo cáo trực tuần, tổng hợp vi phạm {totalClassesCount} chi đoàn và bảng điểm thi đua chỉ được hiển thị chính thức sau khi điểm thi đua dưới cờ được khóa.</li>
                 <li>Quản trị viên có thể đăng nhập tài khoản để xem trước báo cáo trực tuần nội bộ hoặc vào tab <strong>Quản trị tuần học</strong> để thực hiện khóa điểm khi đã hoàn tất kiểm tra dữ liệu.</li>
               </ul>
             </div>
@@ -600,7 +608,7 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({ weekInfo, su
                 <div className="flex items-center justify-between bg-blue-50 px-2.5 py-1 rounded-lg border border-blue-200">
                   <span className="font-black text-xs uppercase text-[#00529C]">BẢNG NHÓM I</span>
                   <span className="text-[10px] font-bold text-blue-700 bg-white px-2 py-0.5 rounded-md border border-blue-200">
-                    12 Lớp
+                    {group1Count} Lớp
                   </span>
                 </div>
                 <div className="border border-slate-300 rounded-xl overflow-hidden shadow-2xs">
@@ -663,7 +671,7 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({ weekInfo, su
                 <div className="flex items-center justify-between bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
                   <span className="font-black text-xs uppercase text-emerald-800">BẢNG NHÓM II</span>
                   <span className="text-[10px] font-bold text-emerald-700 bg-white px-2 py-0.5 rounded-md border border-emerald-200">
-                    11 Lớp
+                    {group2Count} Lớp
                   </span>
                 </div>
                 <div className="border border-slate-300 rounded-xl overflow-hidden shadow-2xs">
@@ -768,16 +776,14 @@ export const WeeklyReportView: React.FC<WeeklyReportViewProps> = ({ weekInfo, su
                 TM. LỚP TRỰC TUẦN
               </div>
               <div className="font-black uppercase text-slate-900 text-xs">
-                TM. {schoolInfo?.subUnitName || 'BAN QUẢN LÝ NỀ NẾP HỌC SINH'}
+                TUQ. {schoolInfo?.subUnitName || 'BAN QUẢN LÝ NỀ NẾP HỌC SINH'}
               </div>
 
               {/* Row 2: Roles */}
               <div className="font-bold text-slate-700 text-[11px]">
                 GIÁO VIÊN CHỦ NHIỆM
               </div>
-              <div className="font-bold text-slate-700 text-[11px]">
-                PHÓ TRƯỞNG BAN
-              </div>
+              <div />
 
               {/* Row 3: (Đã ký) */}
               <div className="h-8 flex items-center justify-center italic text-slate-400 font-serif text-[11px]">

@@ -178,6 +178,39 @@ async function upsertRecord(collection: Collection, id: string, data: any) {
   }
 }
 
+async function upsertRecordsBatch(collection: Collection, items: Array<{ id: string; data: any }>) {
+  const ts = new Date().toISOString();
+  for (const item of items) {
+    if (collection === 'settings') {
+      memorySettings.set(item.id, item.data);
+    } else {
+      memoryRecords.set(`${collection}:${item.id}`, {
+        collection,
+        id: String(item.id),
+        data: item.data,
+        updated_at: ts,
+      });
+    }
+  }
+
+  if (canUseSupabase() && items.length > 0) {
+    const CHUNK_SIZE = 100;
+    for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+      const chunk = items.slice(i, i + CHUNK_SIZE).map((item) => ({
+        collection,
+        id: String(item.id),
+        data: item.data,
+        updated_at: ts,
+      }));
+      await sb(COLLECTION_TABLE, {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(chunk),
+      });
+    }
+  }
+}
+
 async function deleteRecord(collection: Collection, id: string) {
   if (collection === 'settings') {
     memorySettings.delete(id);
@@ -543,12 +576,12 @@ app.delete('/api/users/:id',async(req,res)=>{const actor=await requireAuth(req,r
 app.get('/api/store',async(_req,res)=>{try{res.json(await loadStore());}catch(e:any){res.status(503).json({error:e.message});}});
 
 app.post('/api/infractions',async(req,res)=>{const u=await requireAuth(req,res,'nhap_vipham');if(!u)return;const store=await loadStore();const r={...req.body};const isAdmin=u.role==='admin'||u.permissions?.includes('admin');if(!isAdmin && isFlagLocked(store,r.week))return res.status(403).json({error:`Tuần ${r.week} đã bị khóa điểm thi đua dưới cờ. Vui lòng liên hệ Quản trị viên để mở khóa.`});r.id=r.id||makeId('inf');r.createdAt=r.createdAt||now();await upsertRecord('infractions',r.id,r);const updated=await loadStore();await addAudit(updated,req,{action:'CREATE',actionLabel:'Nhập vi phạm',targetType:'infraction',targetLabel:`Chi đoàn ${r.classId} (Tuần ${r.week})`,details:`${r.categoryName||'Lỗi'} x${r.quantity||1} (-${r.totalPenalty||0}đ)`});await addNotification({author:`${u.fullName||u.username}`,message:`đã thêm vi phạm cho lớp ${r.classId} tuần ${r.week}`,actionType:'violation'});res.json({success:true,record:r,store:await loadStore()});});
-app.post('/api/infractions/batch',async(req,res)=>{const u=await requireAuth(req,res,'nhap_vipham');if(!u)return;const store=await loadStore();const records=Array.isArray(req.body?.records)?req.body.records:[];const isAdmin=u.role==='admin'||u.permissions?.includes('admin');if(!isAdmin && records.some((r:any)=>isFlagLocked(store,r.week)))return res.status(403).json({error:'Có dữ liệu thuộc tuần đã khóa. Vui lòng kiểm tra lại.'});const out=records.map((r:any,i:number)=>({...r,id:r.id||makeId(`inf${i}`),createdAt:r.createdAt||now()}));await Promise.all(out.map(r=>upsertRecord('infractions',r.id,r)));const updated=await loadStore();await addAudit(updated,req,{action:'IMPORT',actionLabel:'Nhập vi phạm hàng loạt',targetType:'infraction',targetLabel:`${out.length} bản ghi`,details:`Nhập hàng loạt ${out.length} vi phạm`});res.json({success:true,records:out,store:await loadStore()});});
+app.post('/api/infractions/batch',async(req,res)=>{try{const u=await requireAuth(req,res,'nhap_vipham');if(!u)return;const store=await loadStore();const records=Array.isArray(req.body?.records)?req.body.records:[];const isAdmin=u.role==='admin'||u.permissions?.includes('admin');if(!isAdmin && records.some((r:any)=>isFlagLocked(store,r.week)))return res.status(403).json({error:'Có dữ liệu thuộc tuần đã khóa. Vui lòng kiểm tra lại.'});const out=records.map((r:any,i:number)=>({...r,id:r.id||makeId(`inf${i}`),createdAt:r.createdAt||now()}));await upsertRecordsBatch('infractions', out.map(r=>({id:r.id,data:r})));const updated=await loadStore();await addAudit(updated,req,{action:'IMPORT',actionLabel:'Nhập vi phạm hàng loạt',targetType:'infraction',targetLabel:`${out.length} bản ghi`,details:`Nhập hàng loạt ${out.length} vi phạm`});res.json({success:true,records:out,store:updated});}catch(e:any){res.status(503).json({success:false,error:e.message});}});
 app.put('/api/infractions/:id',async(req,res)=>{const u=await requireAuth(req,res,'nhap_vipham');if(!u)return;const r=await getRecord('infractions',req.params.id);if(!r)return res.status(404).json({error:'Không tìm thấy vi phạm'});const store=await loadStore();const isAdmin=u.role==='admin'||u.permissions?.includes('admin');if(!isAdmin && isFlagLocked(store,r.data.week))return res.status(403).json({error:`Tuần ${r.data.week} đã bị khóa.`});const updated={...r.data,...req.body,id:req.params.id};await upsertRecord('infractions',req.params.id,updated);res.json({success:true,record:updated,store:await loadStore()});});
 app.delete('/api/infractions/:id',async(req,res)=>{const u=await requireAuth(req,res,'nhap_vipham');if(!u)return;const r=await getRecord('infractions',req.params.id);if(!r)return res.status(404).json({error:'Không tìm thấy vi phạm'});const store=await loadStore();const isAdmin=u.role==='admin'||u.permissions?.includes('admin');if(!isAdmin && isFlagLocked(store,r.data.week))return res.status(403).json({error:`Tuần ${r.data.week} đã bị khóa.`});await deleteRecord('infractions',req.params.id);res.json({success:true,store:await loadStore()});});
 
 app.post('/api/sdb-scores',async(req,res)=>{const u=await requireAuth(req,res,'nhap_sdb');if(!u)return;const item={...req.body,id:req.body?.id||makeId('sdb'),updatedAt:now()};const store=await loadStore();if(isFlagLocked(store,item.week))return res.status(403).json({error:`Tuần ${item.week} đã khóa điểm SĐB.`});await upsertRecord('sdbScores',item.id,item);res.json({success:true,record:item,store:await loadStore()});});
-app.post('/api/sdb-scores/batch',async(req,res)=>{const u=await requireAuth(req,res,'nhap_sdb');if(!u)return;const week=Number(req.body?.week),scores=Array.isArray(req.body?.scores)?req.body.scores:[];const store=await loadStore();if(isFlagLocked(store,week))return res.status(403).json({error:`Tuần ${week} đã khóa.`});const existing=new Map(store.sdbScores.filter(s=>s.week===week).map(s=>[s.classId,s]));const out=scores.map((s:any)=>({...existing.get(s.classId),...s,id:existing.get(s.classId)?.id||makeId('sdb'),week,updatedAt:now()}));await Promise.all(out.map(x=>upsertRecord('sdbScores',x.id,x)));res.json({success:true,store:await loadStore()});});
+app.post('/api/sdb-scores/batch',async(req,res)=>{try{const u=await requireAuth(req,res,'nhap_sdb');if(!u)return;const week=Number(req.body?.week),scores=Array.isArray(req.body?.scores)?req.body.scores:[];const store=await loadStore();const isAdmin=u.role==='admin'||u.permissions?.includes('admin');if(!isAdmin && isFlagLocked(store,week))return res.status(403).json({error:`Tuần ${week} đã khóa.`});const existing=new Map(store.sdbScores.filter(s=>s.week===week).map(s=>[s.classId,s]));const out=scores.map((s:any)=>({...existing.get(s.classId),...s,id:existing.get(s.classId)?.id||`sdb_${week}_${s.classId}`,week,updatedAt:now()}));await upsertRecordsBatch('sdbScores',out.map(x=>({id:x.id,data:x})));const updated=await loadStore();await addAudit(updated,req,{action:'IMPORT',actionLabel:'Nhập điểm SĐB hàng loạt',targetType:'sdb',targetLabel:`Tuần ${week} (${out.length} lớp)`,details:`Cập nhật điểm SĐB Tuần ${week} cho ${out.length} Chi đoàn`});res.json({success:true,store:updated});}catch(e:any){res.status(503).json({success:false,error:e.message});}});
 
 app.get('/api/self-study/config',async(_req,res)=>res.json({success:true,config:await getConfig('selfStudyConfig')}));
 app.post('/api/self-study/config',async(req,res)=>{const u=await requireAuth(req,res,'admin');if(!u)return;await setConfig('selfStudyConfig',req.body);const store=await loadStore();await addAudit(store,req,{action:'UPDATE',actionLabel:'Cập nhật cấu hình tự học',targetType:'config',targetLabel:'Cấu hình tự học',details:'Cập nhật cấu hình tự học'});res.json({success:true,config:req.body,store:await loadStore()});});
