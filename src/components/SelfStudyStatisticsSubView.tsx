@@ -451,7 +451,7 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
         if (flagged.length > 0) {
           return flagged.map((s) => s.className);
         }
-        return rank1List.map((s) => s.className);
+        return [];
       };
 
       return {
@@ -976,9 +976,17 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
                     <>
                       {activeWeeks.map((wNum) => {
                         const flagged = weeklyFlagSchedule.find((s) => s.week === wNum)?.k10;
-                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : topGradePerWeek[wNum]?.k10.join(', ') || '-';
+                        const tops = topGradePerWeek[wNum]?.k10 || [];
+                        const isTieNoFlag = (!flagged || flagged.length === 0) && tops.length > 1;
+                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : isTieNoFlag ? 'Không cờ' : '-';
                         return (
-                          <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-black text-amber-950">
+                          <td
+                            key={wNum}
+                            className={`border border-slate-700 p-0.5 xl:p-1 ${
+                              isTieNoFlag ? 'font-bold italic text-slate-500' : 'font-black text-amber-950'
+                            }`}
+                            title={isTieNoFlag ? `Đồng hạng 1 (${tops.join(', ')}) — Admin không tích chọn nên tuần này không trao cờ` : undefined}
+                          >
                             {leadNames}
                           </td>
                         );
@@ -1063,9 +1071,17 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
                     <>
                       {activeWeeks.map((wNum) => {
                         const flagged = weeklyFlagSchedule.find((s) => s.week === wNum)?.k11;
-                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : topGradePerWeek[wNum]?.k11.join(', ') || '-';
+                        const tops = topGradePerWeek[wNum]?.k11 || [];
+                        const isTieNoFlag = (!flagged || flagged.length === 0) && tops.length > 1;
+                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : isTieNoFlag ? 'Không cờ' : '-';
                         return (
-                          <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-black text-indigo-950">
+                          <td
+                            key={wNum}
+                            className={`border border-slate-700 p-0.5 xl:p-1 ${
+                              isTieNoFlag ? 'font-bold italic text-slate-500' : 'font-black text-indigo-950'
+                            }`}
+                            title={isTieNoFlag ? `Đồng hạng 1 (${tops.join(', ')}) — Admin không tích chọn nên tuần này không trao cờ` : undefined}
+                          >
                             {leadNames}
                           </td>
                         );
@@ -1150,9 +1166,17 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
                     <>
                       {activeWeeks.map((wNum) => {
                         const flagged = weeklyFlagSchedule.find((s) => s.week === wNum)?.k12;
-                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : topGradePerWeek[wNum]?.k12.join(', ') || '-';
+                        const tops = topGradePerWeek[wNum]?.k12 || [];
+                        const isTieNoFlag = (!flagged || flagged.length === 0) && tops.length > 1;
+                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : isTieNoFlag ? 'Không cờ' : '-';
                         return (
-                          <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-black text-purple-950">
+                          <td
+                            key={wNum}
+                            className={`border border-slate-700 p-0.5 xl:p-1 ${
+                              isTieNoFlag ? 'font-bold italic text-slate-500' : 'font-black text-purple-950'
+                            }`}
+                            title={isTieNoFlag ? `Đồng hạng 1 (${tops.join(', ')}) — Admin không tích chọn nên tuần này không trao cờ` : undefined}
+                          >
                             {leadNames}
                           </td>
                         );
@@ -1178,7 +1202,7 @@ export const SelfStudyStatisticsSubView: React.FC<SelfStudyStatisticsSubViewProp
               <div>• Dẫn đầu Khối 11: <strong className="text-indigo-900">{topClassK11}</strong> {grade11Stats[0]?.periodAverage > 0 ? `(${grade11Stats[0].periodAverage.toFixed(2)}đ)` : ''}</div>
               <div>• Dẫn đầu Khối 12: <strong className="text-purple-900">{topClassK12}</strong> {grade12Stats[0]?.periodAverage > 0 ? `(${grade12Stats[0].periodAverage.toFixed(2)}đ)` : ''}</div>
               <div className="text-[10px] text-slate-500 italic pt-0.5">
-                * Điểm tự học tính theo thang 100đ/buổi, tổng hợp từ 2 GV chấm độc lập theo từng khối.
+                * Điểm tự học tính theo thang 100đ/buổi, tổng hợp từ 2 GV chấm độc lập theo từng khối. Nếu nhiều lớp đồng hạng nhất trong tuần mà Admin không tích chọn lớp nhận cờ thì tuần đó không trao cờ.
               </div>
             </div>
 

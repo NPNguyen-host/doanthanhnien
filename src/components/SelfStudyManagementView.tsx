@@ -982,7 +982,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
 
   // FLAG RECIPIENTS PER WEEK (For Part 2: Official table and notes)
   // Rule: Nếu tuần w chỉ có 1 lớp hạng 1 duy nhất trong khối -> Tự động nhận cờ.
-  // Nếu có nhiều lớp đồng hạng 1 -> Chỉ lớp có hasFlag = true mới nhận cờ.
+  // Nếu có nhiều lớp đồng hạng 1 -> Chỉ lớp có hasFlag = true mới nhận cờ; nếu không chọn lớp nào -> tuần đó không trao cờ.
   const weeklyFlagSchedule = useMemo(() => {
     if (activeWeeks.length === 0) return [];
     return activeWeeks.map((w) => {
@@ -1011,7 +1011,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
         if (flagged.length > 0) {
           return flagged.map((s) => s.className);
         }
-        return rank1List.map((s) => s.className);
+        return [];
       };
 
       return {
@@ -2020,12 +2020,19 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                     ) : (
                       <>
                         <span>ĐTB: <strong>{weeklyTopK10.score.toFixed(2)}</strong> đ</span>
-                        {weeklyTopK10.hasFlag && (
+                        {weeklyTopK10.hasFlag ? (
                           <span
                             className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
                             title="Nhận cờ thi đua"
                           >
                             <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[10px] shrink-0"
+                            title="Nhiều lớp đồng hạng nhất nhưng Admin chưa tích chọn lớp nhận cờ — tuần này không trao cờ"
+                          >
+                            Không trao cờ
                           </span>
                         )}
                       </>
@@ -2049,12 +2056,19 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                     ) : (
                       <>
                         <span>ĐTB: <strong>{weeklyTopK11.score.toFixed(2)}</strong> đ</span>
-                        {weeklyTopK11.hasFlag && (
+                        {weeklyTopK11.hasFlag ? (
                           <span
                             className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
                             title="Nhận cờ thi đua"
                           >
                             <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[10px] shrink-0"
+                            title="Nhiều lớp đồng hạng nhất nhưng Admin chưa tích chọn lớp nhận cờ — tuần này không trao cờ"
+                          >
+                            Không trao cờ
                           </span>
                         )}
                       </>
@@ -2078,12 +2092,19 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                     ) : (
                       <>
                         <span>ĐTB: <strong>{weeklyTopK12.score.toFixed(2)}</strong> đ</span>
-                        {weeklyTopK12.hasFlag && (
+                        {weeklyTopK12.hasFlag ? (
                           <span
                             className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-600 text-white shadow-2xs shrink-0"
                             title="Nhận cờ thi đua"
                           >
                             <Flag className="w-2.5 h-2.5 fill-white text-white" />
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[10px] shrink-0"
+                            title="Nhiều lớp đồng hạng nhất nhưng Admin chưa tích chọn lớp nhận cờ — tuần này không trao cờ"
+                          >
+                            Không trao cờ
                           </span>
                         )}
                       </>
@@ -2318,7 +2339,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                                         ? 'Tuần này đã bị khóa'
                                         : item.hasFlag
                                         ? `Hủy chọn nhận cờ: Bấm để hủy cờ của lớp ${item.className}`
-                                        : `Chọn nhận cờ: Bấm để trao cờ cho lớp ${item.className} (Đồng hạng 1)`
+                                        : `Chọn nhận cờ: Bấm để trao cờ cho lớp ${item.className} (Nếu Admin không chọn lớp nào, tuần này xem như không trao cờ cho Khối ${item.grade})`
                                     }
                                   >
                                     <Flag className={`w-3.5 h-3.5 ${item.hasFlag ? 'fill-white text-white' : 'text-amber-700'}`} />
@@ -2893,9 +2914,17 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                       </td>
                       {activeWeeks.map((wNum) => {
                         const flagged = weeklyFlagSchedule.find((s) => s.week === wNum)?.k10;
-                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : topGradePerWeek[wNum]?.k10.join(', ') || '-';
+                        const tops = topGradePerWeek[wNum]?.k10 || [];
+                        const isTieNoFlag = (!flagged || flagged.length === 0) && tops.length > 1;
+                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : isTieNoFlag ? 'Không cờ' : '-';
                         return (
-                          <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-black text-amber-950">
+                          <td
+                            key={wNum}
+                            className={`border border-slate-700 p-0.5 xl:p-1 ${
+                              isTieNoFlag ? 'font-bold italic text-slate-500' : 'font-black text-amber-950'
+                            }`}
+                            title={isTieNoFlag ? `Đồng hạng 1 (${tops.join(', ')}) — Admin không tích chọn nên tuần này không trao cờ` : undefined}
+                          >
                             {leadNames}
                           </td>
                         );
@@ -2953,9 +2982,17 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                       </td>
                       {activeWeeks.map((wNum) => {
                         const flagged = weeklyFlagSchedule.find((s) => s.week === wNum)?.k11;
-                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : topGradePerWeek[wNum]?.k11.join(', ') || '-';
+                        const tops = topGradePerWeek[wNum]?.k11 || [];
+                        const isTieNoFlag = (!flagged || flagged.length === 0) && tops.length > 1;
+                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : isTieNoFlag ? 'Không cờ' : '-';
                         return (
-                          <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-black text-indigo-950">
+                          <td
+                            key={wNum}
+                            className={`border border-slate-700 p-0.5 xl:p-1 ${
+                              isTieNoFlag ? 'font-bold italic text-slate-500' : 'font-black text-indigo-950'
+                            }`}
+                            title={isTieNoFlag ? `Đồng hạng 1 (${tops.join(', ')}) — Admin không tích chọn nên tuần này không trao cờ` : undefined}
+                          >
                             {leadNames}
                           </td>
                         );
@@ -3013,9 +3050,17 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                       </td>
                       {activeWeeks.map((wNum) => {
                         const flagged = weeklyFlagSchedule.find((s) => s.week === wNum)?.k12;
-                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : topGradePerWeek[wNum]?.k12.join(', ') || '-';
+                        const tops = topGradePerWeek[wNum]?.k12 || [];
+                        const isTieNoFlag = (!flagged || flagged.length === 0) && tops.length > 1;
+                        const leadNames = flagged && flagged.length > 0 ? flagged.join(', ') : isTieNoFlag ? 'Không cờ' : '-';
                         return (
-                          <td key={wNum} className="border border-slate-700 p-0.5 xl:p-1 font-black text-purple-950">
+                          <td
+                            key={wNum}
+                            className={`border border-slate-700 p-0.5 xl:p-1 ${
+                              isTieNoFlag ? 'font-bold italic text-slate-500' : 'font-black text-purple-950'
+                            }`}
+                            title={isTieNoFlag ? `Đồng hạng 1 (${tops.join(', ')}) — Admin không tích chọn nên tuần này không trao cờ` : undefined}
+                          >
                             {leadNames}
                           </td>
                         );
@@ -3039,7 +3084,7 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                   <div>• Dẫn đầu Khối 11: <strong className="text-indigo-900">{topClassK11}</strong> {grade11Stats[0]?.periodAverage > 0 ? `(${grade11Stats[0].periodAverage.toFixed(2)}đ)` : ''}</div>
                   <div>• Dẫn đầu Khối 12: <strong className="text-purple-900">{topClassK12}</strong> {grade12Stats[0]?.periodAverage > 0 ? `(${grade12Stats[0].periodAverage.toFixed(2)}đ)` : ''}</div>
                   <div className="text-[10px] text-slate-500 italic pt-0.5">
-                    * Điểm tự học tính theo thang 100đ/buổi, tổng hợp từ 2 GV chấm độc lập theo từng khối.
+                    * Điểm tự học tính theo thang 100đ/buổi, tổng hợp từ 2 GV chấm độc lập theo từng khối. Nếu nhiều lớp đồng hạng nhất trong tuần mà Admin không tích chọn lớp nhận cờ thì tuần đó không trao cờ.
                   </div>
                 </div>
 
@@ -3320,8 +3365,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                                   </span>
                                 ))}
                               </div>
+                            ) : (topGradePerWeek[item.week]?.k10?.length || 0) > 1 ? (
+                              <span className="text-amber-700 italic text-[11px] font-semibold">
+                                Không trao cờ (Đồng hạng 1: {topGradePerWeek[item.week].k10.join(', ')})
+                              </span>
                             ) : (
-                              <span className="text-slate-400 italic text-[11px]">Chưa có lớp nhận cờ</span>
+                              <span className="text-slate-400 italic text-[11px]">Không trao cờ</span>
                             )}
                           </td>
                           <td className="py-2.5 px-4">
@@ -3336,8 +3385,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                                   </span>
                                 ))}
                               </div>
+                            ) : (topGradePerWeek[item.week]?.k11?.length || 0) > 1 ? (
+                              <span className="text-amber-700 italic text-[11px] font-semibold">
+                                Không trao cờ (Đồng hạng 1: {topGradePerWeek[item.week].k11.join(', ')})
+                              </span>
                             ) : (
-                              <span className="text-slate-400 italic text-[11px]">Chưa có lớp nhận cờ</span>
+                              <span className="text-slate-400 italic text-[11px]">Không trao cờ</span>
                             )}
                           </td>
                           <td className="py-2.5 px-4">
@@ -3352,8 +3405,12 @@ export const SelfStudyManagementView: React.FC<SelfStudyManagementViewProps> = (
                                   </span>
                                 ))}
                               </div>
+                            ) : (topGradePerWeek[item.week]?.k12?.length || 0) > 1 ? (
+                              <span className="text-amber-700 italic text-[11px] font-semibold">
+                                Không trao cờ (Đồng hạng 1: {topGradePerWeek[item.week].k12.join(', ')})
+                              </span>
                             ) : (
-                              <span className="text-slate-400 italic text-[11px]">Chưa có lớp nhận cờ</span>
+                              <span className="text-slate-400 italic text-[11px]">Không trao cờ</span>
                             )}
                           </td>
                         </tr>

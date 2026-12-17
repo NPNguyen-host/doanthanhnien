@@ -260,8 +260,73 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
       };
     });
 
+    // Compute per-grade rank and effective flag winner BEFORE applying UI filters
+    // Rule: 1 class ranked #1 in grade -> auto flag; >1 tied at #1 -> only hasFlag === true receives flag (if none, no flag awarded)
+    const gradeGroups = new Map<number, typeof mapped>();
+    mapped.forEach((item) => {
+      if (!gradeGroups.has(item.grade)) gradeGroups.set(item.grade, []);
+      gradeGroups.get(item.grade)!.push(item);
+    });
+
+    const rankByClassId = new Map<string, { gradeRank: number; effectiveHasFlag: boolean; isTieRank1: boolean }>();
+    gradeGroups.forEach((items) => {
+      const rankable = items.filter((s) => !s.isExempt);
+      rankable.sort((a, b) => b.score - a.score || a.className.localeCompare(b.className));
+      let currentRank = 1;
+      rankable.forEach((it, idx) => {
+        if (idx > 0 && rankable[idx - 1].score === it.score) {
+          // keep same rank
+        } else {
+          currentRank = idx + 1;
+        }
+        rankByClassId.set(it.classId, {
+          gradeRank: currentRank,
+          effectiveHasFlag: false,
+          isTieRank1: false,
+        });
+      });
+
+      const nonExemptPositive = rankable.filter((s) => s.score > 0);
+      if (nonExemptPositive.length > 0) {
+        const maxScore = Math.max(...nonExemptPositive.map((s) => s.score));
+        const rank1List = nonExemptPositive.filter((s) => s.score === maxScore);
+        if (rank1List.length === 1) {
+          const info = rankByClassId.get(rank1List[0].classId);
+          if (info) info.effectiveHasFlag = true;
+        } else if (rank1List.length > 1) {
+          rank1List.forEach((it) => {
+            const info = rankByClassId.get(it.classId);
+            if (info) {
+              info.isTieRank1 = true;
+              info.effectiveHasFlag = Boolean(it.hasFlag);
+            }
+          });
+        }
+      }
+
+      items
+        .filter((s) => s.isExempt)
+        .forEach((it) => {
+          rankByClassId.set(it.classId, {
+            gradeRank: 0,
+            effectiveHasFlag: false,
+            isTieRank1: false,
+          });
+        });
+    });
+
+    const enriched = mapped.map((item) => {
+      const info = rankByClassId.get(item.classId);
+      return {
+        ...item,
+        gradeRank: info?.gradeRank ?? 0,
+        hasFlag: info?.effectiveHasFlag ?? false,
+        isTieRank1: info?.isTieRank1 ?? false,
+      };
+    });
+
     // Sort by score descending, exempt classes to bottom
-    const sorted = mapped.sort((a, b) => {
+    const sorted = enriched.sort((a, b) => {
       if (a.isExempt && !b.isExempt) return 1;
       if (!a.isExempt && b.isExempt) return -1;
       return b.score - a.score || a.className.localeCompare(b.className);
@@ -884,8 +949,18 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
               {/* HERO BLUE CARDS (CHI ĐOÀN DẪN ĐẦU TỪNG KHỐI) */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                 {selfStudyByGrade.map((gradeBlock) => {
-                  const topClass = gradeBlock.items[0];
-                  if (!topClass) return null;
+                  const rank1Items = gradeBlock.items.filter((i) => !i.isExempt && i.gradeRank === 1);
+                  const flaggedItems = rank1Items.filter((i) => i.hasFlag);
+                  const displayTop = flaggedItems[0] || rank1Items[0] || gradeBlock.items[0];
+                  if (!displayTop) return null;
+
+                  const hasAwardedFlag = flaggedItems.length > 0;
+                  const isTieNoFlag = rank1Items.length > 1 && !hasAwardedFlag;
+                  const displayNames = hasAwardedFlag
+                    ? flaggedItems.map((i) => i.className).join(', ')
+                    : rank1Items.length > 1
+                    ? rank1Items.map((i) => i.className).join(', ')
+                    : displayTop.className;
 
                   return (
                     <div
@@ -908,11 +983,17 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                             </span>
                           </div>
                           <div className="text-base font-black tracking-tight text-white flex items-center gap-1.5 flex-wrap mt-0.5">
-                            <span className="truncate">CHI ĐOÀN {topClass.className}</span>
-                            <span className="text-[10px] bg-red-600 text-amber-200 px-2 py-0.5 rounded-full font-bold shadow-2xs border border-amber-300/40 flex items-center gap-1 shrink-0">
-                              <Flag className="w-2.5 h-2.5 fill-amber-200" />
-                              <span>Cờ luân lưu 🚩</span>
-                            </span>
+                            <span className="truncate">CHI ĐOÀN {displayNames}</span>
+                            {hasAwardedFlag ? (
+                              <span className="text-[10px] bg-red-600 text-amber-200 px-2 py-0.5 rounded-full font-bold shadow-2xs border border-amber-300/40 flex items-center gap-1 shrink-0">
+                                <Flag className="w-2.5 h-2.5 fill-amber-200" />
+                                <span>Cờ luân lưu 🚩</span>
+                              </span>
+                            ) : isTieNoFlag ? (
+                              <span className="text-[10px] bg-amber-400/20 text-amber-200 px-2 py-0.5 rounded-full font-bold border border-amber-300/40 shrink-0">
+                                Đồng hạng 1 • Không trao cờ
+                              </span>
+                            ) : null}
                           </div>
                         </div>
                       </div>
@@ -924,7 +1005,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                             ĐIỂM TỰ HỌC
                           </div>
                           <div className="text-sm sm:text-base font-black font-mono text-white">
-                            {topClass.isExempt ? '—' : topClass.score.toFixed(2)}
+                            {displayTop.isExempt ? '—' : displayTop.score.toFixed(2)}
                           </div>
                         </div>
 
@@ -933,7 +1014,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                             SỐ BUỔI TỰ HỌC
                           </div>
                           <div className="text-xs sm:text-sm font-black text-white font-mono">
-                            {topClass.isExempt ? 'Miễn' : `${topClass.attendedCount} buổi`}
+                            {displayTop.isExempt ? 'Miễn' : `${displayTop.attendedCount} buổi`}
                           </div>
                         </div>
                       </div>
@@ -971,7 +1052,7 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                       {/* Cards Stack for this Grade */}
                       <div className="space-y-2.5">
                         {gradeBlock.items.map((item, index) => {
-                          const rank = index + 1;
+                          const rank = item.gradeRank || index + 1;
                           return (
                             <LeaderboardRowCard
                               key={item.classId}
@@ -1019,8 +1100,8 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                           </thead>
                           <tbody className="divide-y divide-slate-100 font-medium text-slate-800">
                             {gradeBlock.items.map((item, idx) => {
-                              const rank = idx + 1;
-                              const isRank1 = rank === 1;
+                              const rank = item.gradeRank || idx + 1;
+                              const isRank1 = !item.isExempt && rank === 1;
                               return (
                                 <tr
                                   key={item.classId}
@@ -1042,6 +1123,11 @@ export const WeeklyRankingView: React.FC<WeeklyRankingViewProps> = ({
                                           title="Nhận cờ thi đua tự học"
                                         >
                                           <Flag className="w-3 h-3 text-amber-300 fill-amber-300" />
+                                        </span>
+                                      )}
+                                      {item.isTieRank1 && !item.hasFlag && (
+                                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-bold text-[10px] whitespace-nowrap">
+                                          Đồng hạng 1
                                         </span>
                                       )}
                                     </div>
