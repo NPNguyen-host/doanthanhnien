@@ -354,8 +354,8 @@ async function ensureSeeded() {
     id: 'admin_system',
     username: adminUsername,
     passwordHash: hashPassword(adminPassword),
-    fullName: defaults.schoolInfo.adminFullName || 'ADMINISTRATOR',
-    position: defaults.schoolInfo.adminPosition || 'BCH Đoàn trường',
+    fullName: 'Administrator',
+    position: 'BCH Đoàn trường',
     role: 'admin',
     permissions: ['admin','nhap_vipham','nhap_sdb','nhap_tuhoc'],
     mustChangePassword: false,
@@ -541,8 +541,8 @@ app.post('/api/auth/login', async (req,res)=>{
       user = {
         id: 'admin_system',
         username: process.env.ADMIN_USERNAME || 'admin.c3nguyenquangdieu',
-        fullName: store.schoolInfo.adminFullName || 'ADMINISTRATOR',
-        position: store.schoolInfo.adminPosition || 'BCH Đoàn trường',
+        fullName: 'Administrator',
+        position: 'BCH Đoàn trường',
         role: 'admin',
         permissions: ['admin', 'nhap_vipham', 'nhap_sdb', 'nhap_tuhoc'],
         mustChangePassword: false,
@@ -557,18 +557,20 @@ app.post('/api/auth/login', async (req,res)=>{
     }
     if (!(user as any).passwordHash && (user as any).password) { user={...user,passwordHash:hashPassword((user as any).password)} as any; delete (user as any).password; await upsertRecord('users',user.id,user); }
     const isAdmin=user.role==='admin'||user.permissions?.includes('admin');
+    const isDefaultAdmin=isDefaultAdminUser(user);
     const permissions=isAdmin?Array.from(new Set([...(user.permissions||[]),'admin','nhap_vipham','nhap_sdb','nhap_tuhoc'])) as UserPermission[]:user.permissions||[];
-    const session:UserSession={username:user.username,fullName:user.fullName,position:user.position,role:isAdmin?'admin':user.role,permissions,mustChangePassword:user.mustChangePassword};
+    const session:UserSession={username:user.username,fullName:isDefaultAdmin?'Administrator':user.fullName,position:isDefaultAdmin?'BCH Đoàn trường':user.position,role:isAdmin?'admin':user.role,permissions,mustChangePassword:user.mustChangePassword};
     res.json({success:true,token:createToken(user),user:session});
   } catch(e:any){res.status(503).json({success:false,error:e.message});}
 });
-app.get('/api/auth/check', async(req,res)=>{const u=await authenticate(req); if(!u)return res.status(401).json({authenticated:false}); const isAdmin=u.role==='admin'||u.permissions?.includes('admin'); res.json({authenticated:true,user:{username:u.username,fullName:u.fullName,position:u.position,role:isAdmin?'admin':u.role,permissions:isAdmin?Array.from(new Set([...(u.permissions||[]),'admin','nhap_vipham','nhap_sdb','nhap_tuhoc'])):u.permissions,mustChangePassword:u.mustChangePassword}});});
+app.get('/api/auth/check', async(req,res)=>{const u=await authenticate(req); if(!u)return res.status(401).json({authenticated:false}); const isAdmin=u.role==='admin'||u.permissions?.includes('admin'); const isDefaultAdmin=isDefaultAdminUser(u); res.json({authenticated:true,user:{username:u.username,fullName:isDefaultAdmin?'Administrator':u.fullName,position:isDefaultAdmin?'BCH Đoàn trường':u.position,role:isAdmin?'admin':u.role,permissions:isAdmin?Array.from(new Set([...(u.permissions||[]),'admin','nhap_vipham','nhap_sdb','nhap_tuhoc'])):u.permissions,mustChangePassword:u.mustChangePassword}});});
 app.post('/api/auth/logout', async(_req,res)=>res.json({success:true}));
 app.post('/api/auth/verify-current-password', async(req,res)=>{const u=await requireAuth(req,res);if(!u)return; if(!verifyPassword(String(req.body?.currentPassword||''),(u as any).passwordHash||(u as any).password))return res.status(401).json({valid:false,error:'Mật khẩu hiện tại không đúng'});res.json({valid:true});});
 app.post('/api/auth/change-password', async(req,res)=>{const u=await requireAuth(req,res);if(!u)return;const current=String(req.body?.currentPassword||''), next=String(req.body?.newPassword||'');if(!verifyPassword(current,(u as any).passwordHash||(u as any).password))return res.status(401).json({success:false,error:'Mật khẩu hiện tại không đúng'});if(next.length<6)return res.status(400).json({success:false,error:'Mật khẩu mới phải có ít nhất 6 ký tự'});const updated={...u,passwordHash:hashPassword(next),mustChangePassword:false} as any;delete updated.password;await upsertRecord('users',u.id,updated);res.json({success:true,message:'Đổi mật khẩu thành công'});});
 
 app.get('/api/users',async(req,res)=>{const u=await requireAuth(req,res,'admin');if(!u)return;const store=await loadStore();res.json({users:store.users.map(sanitizeUser)});});
-function sanitizeUser(u:any){const x={...u};delete x.password;delete x.passwordHash;return x;}
+function isDefaultAdminUser(u:any){const defaultAdminUsername=(process.env.ADMIN_USERNAME||'admin.c3nguyenquangdieu').toLowerCase();return u?.id==='admin_system'||String(u?.username||'').trim().toLowerCase()===defaultAdminUsername;}
+function sanitizeUser(u:any){const x={...u};delete x.password;delete x.passwordHash;if(isDefaultAdminUser(x)){x.fullName='Administrator';x.position='BCH Đoàn trường';}return x;}
 app.post('/api/users',async(req,res)=>{const actor=await requireAuth(req,res,'admin');if(!actor)return;const input=req.body||{};const store=await loadStore();const userRows=await listCollection('users');const existing=(userRows.map((r:any)=>r.data) as any[]).find(u=>u.id===input.id||u.username?.toLowerCase()===String(input.username||'').trim().toLowerCase());let id=input.id||makeId('usr');if(existing)id=existing.id;const user:any={...existing,...input,id,role:input.role||existing?.role||'user',permissions:input.permissions||existing?.permissions||['nhap_vipham','nhap_sdb','nhap_tuhoc'],position:input.position||existing?.position||'Cán bộ Trực tuần',fullName:input.fullName||existing?.fullName||input.username,createdAt:existing?.createdAt||now(),mustChangePassword:input.mustChangePassword??existing?.mustChangePassword??true};if(input.password){user.passwordHash=hashPassword(String(input.password));delete user.password;} else if(!user.passwordHash && !existing){user.passwordHash=hashPassword('123');user.mustChangePassword=true;}await upsertRecord('users',id,user);const updated=await loadStore();await addAudit(updated,req,{action:existing?'UPDATE':'CREATE',actionLabel:existing?'Chỉnh sửa tài khoản':'Tạo tài khoản',targetType:'user',targetLabel:user.username,details:`Cập nhật tài khoản ${user.username}`});res.json({success:true,users:updated.users.map(sanitizeUser),store:updated});});
 app.post('/api/users/:id/reset-password',async(req,res)=>{const actor=await requireAuth(req,res,'admin');if(!actor)return;const r=await getRecord('users',req.params.id);if(!r?.data)return res.status(404).json({error:'Không tìm thấy tài khoản'});const u={...r.data,passwordHash:hashPassword('123'),mustChangePassword:true};delete u.password;await upsertRecord('users',u.id,u);const store=await loadStore();res.json({success:true,users:store.users.map(sanitizeUser),store,message:'Mật khẩu đã được đặt lại về 123.'});});
 app.delete('/api/users/:id',async(req,res)=>{const actor=await requireAuth(req,res,'admin');if(!actor)return;await deleteRecord('users',req.params.id);const store=await loadStore();res.json({success:true,users:store.users.map(sanitizeUser),store});});

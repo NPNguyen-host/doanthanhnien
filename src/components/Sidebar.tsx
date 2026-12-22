@@ -259,7 +259,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl bg-white text-[#0070BA] flex items-center justify-center font-black text-sm tracking-tight shrink-0 shadow-sm">
-                  {getInitials(user.fullName || user.username)}
+                  {getInitials(
+                    user.username?.toLowerCase() === 'admin.c3nguyenquangdieu'
+                      ? 'Administrator'
+                      : (user.fullName || user.username)
+                  )}
                 </div>
                 {!isCollapsed && (
                   <div className="overflow-hidden min-w-0">
@@ -269,7 +273,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         : 'BAN QUẢN LÝ'}
                     </div>
                     <div className="text-[13px] font-black text-amber-300 tracking-wide truncate">
-                      {user.fullName || user.username}
+                      {user.username?.toLowerCase() === 'admin.c3nguyenquangdieu'
+                        ? 'Administrator'
+                        : (user.fullName || user.username)}
                     </div>
                   </div>
                 )}
@@ -286,10 +292,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <span className="truncate">
                       Chức vụ:{' '}
                       <strong className="text-amber-200 font-bold">
-                        {user.position ||
-                          (user.role === 'admin' || user.permissions?.includes('admin')
-                            ? (schoolInfo?.adminPosition || 'BCH Đoàn trường')
-                            : 'Cán bộ Trực tuần')}
+                        {user.username?.toLowerCase() === 'admin.c3nguyenquangdieu'
+                          ? 'BCH Đoàn trường'
+                          : (user.position ||
+                            (user.role === 'admin' || user.permissions?.includes('admin')
+                              ? 'BCH Đoàn trường'
+                              : 'Cán bộ Trực tuần'))}
                       </strong>
                     </span>
                   </div>

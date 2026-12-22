@@ -282,14 +282,24 @@ export const Header: React.FC<HeaderProps> = ({
     return dateStr;
   };
 
+  const isDefaultAdminAccount = (u: UserSession | null) =>
+    Boolean(u?.username && u.username.toLowerCase() === 'admin.c3nguyenquangdieu');
+
+  const getDisplayName = (u: UserSession | null, fallback = 'Quản trị viên') => {
+    if (!u) return fallback;
+    if (isDefaultAdminAccount(u)) return 'Administrator';
+    return u.fullName || u.username || fallback;
+  };
+
   const getUserInitials = (u: UserSession | null) => {
     if (!u) return '';
-    if (u.fullName) {
-      const parts = u.fullName.trim().split(/\s+/).filter(Boolean);
+    const displayName = getDisplayName(u, '');
+    if (displayName) {
+      const parts = displayName.trim().split(/\s+/).filter(Boolean);
       if (parts.length >= 2) {
         return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
       }
-      return u.fullName.substring(0, 2).toUpperCase();
+      return displayName.substring(0, 2).toUpperCase();
     }
     return (u.username || 'AD').substring(0, 2).toUpperCase();
   };
@@ -302,9 +312,12 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   const getRoleLabel = () => {
+    if (user?.username?.toLowerCase() === 'admin.c3nguyenquangdieu') {
+      return 'BCH Đoàn trường';
+    }
     if (user?.position) return user.position;
     if (isAdmin || user?.role === 'admin' || user?.permissions?.includes('admin')) {
-      return schoolInfo?.adminPosition || 'BCH Đoàn trường';
+      return 'BCH Đoàn trường';
     }
     if ((user as any)?.role === 'truc_tuan') return 'Cán bộ Trực tuần';
     if ((user as any)?.role === 'gvcn') return 'Giáo viên Chủ nhiệm';
@@ -494,7 +507,7 @@ export const Header: React.FC<HeaderProps> = ({
                   type="button"
                   onClick={() => setIsMobileUserMenuOpen((prev) => !prev)}
                   className="w-8.5 h-8.5 rounded-full bg-white hover:bg-amber-300 text-[#004E92] hover:text-slate-950 font-black text-xs flex items-center justify-center shadow-md border-2 border-white/95 cursor-pointer hover:scale-105 active:scale-95 transition-all duration-200"
-                  title={user.fullName || user.username || 'Tài khoản'}
+                  title={getDisplayName(user, 'Tài khoản')}
                 >
                   {getUserInitials(user)}
                 </button>
@@ -504,7 +517,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <div className="absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-2xl border border-slate-200 py-1.5 z-50 text-slate-800 animate-in fade-in zoom-in-95">
                     <div className="px-3.5 py-2 border-b border-slate-100 bg-slate-50 rounded-t-2xl">
                       <p className="text-xs font-black text-slate-900 truncate">
-                        {user.fullName || user.username}
+                        {getDisplayName(user)}
                       </p>
                       <p className="text-[10px] text-blue-700 font-bold">{getRoleLabel()}</p>
                     </div>
@@ -851,7 +864,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsTabletUserMenuOpen((prev) => !prev)}
-                    title={`${user.fullName || user.username || 'Quản trị viên'} (${getRoleLabel()})`}
+                    title={`${getDisplayName(user)} (${getRoleLabel()})`}
                     className="flex items-center justify-center gap-2.5 p-0.5 md:h-8 md:w-8 lg:h-auto lg:w-auto lg:px-3 lg:py-1 rounded-full lg:rounded-2xl bg-[#00386E]/85 backdrop-blur-md border border-white/20 shadow-xs select-none cursor-pointer lg:cursor-default hover:border-amber-300/60 lg:hover:border-white/20 transition-all shrink-0"
                   >
                     <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-amber-400 via-orange-500 to-red-500 flex items-center justify-center text-slate-950 font-black text-xs tracking-tight shadow-xs shrink-0">
@@ -860,7 +873,7 @@ export const Header: React.FC<HeaderProps> = ({
 
                     <div className="hidden lg:block leading-tight pr-1 text-left">
                       <div className="text-white font-black text-xs tracking-wide">
-                        {user.fullName || user.username || 'Quản trị viên'}
+                        {getDisplayName(user)}
                       </div>
                       <div className="text-[10px] text-blue-200 font-medium">
                         {getRoleLabel()}
@@ -877,7 +890,7 @@ export const Header: React.FC<HeaderProps> = ({
                       {/* User Info Header */}
                       <div className="px-4 py-1.5">
                         <div className="text-slate-900 font-extrabold text-xs uppercase tracking-wider truncate">
-                          {user.fullName || user.username || 'ADMINISTRATOR'}
+                          {getDisplayName(user, 'ADMINISTRATOR')}
                         </div>
                         <div className="text-[11px] font-semibold text-blue-600 truncate mt-0.5">
                           {getRoleLabel() || 'BCH Đoàn trường'}

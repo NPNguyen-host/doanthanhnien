@@ -245,6 +245,12 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({ token, schoo
     }
   };
 
+  const customUsers = users.filter(
+    (u) =>
+      u.username?.toLowerCase() !== 'admin.c3nguyenquangdieu' &&
+      u.id !== 'admin_system'
+  );
+
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       {msg && (
@@ -591,7 +597,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({ token, schoo
         <div className="bg-slate-100/80 px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <h4 className="text-sm font-extrabold text-slate-800 uppercase flex items-center gap-2">
             <UserCheck className="w-4 h-4 text-[#00529C]" />
-            <span>Danh Sách Tài Khoản Hệ Thống ({users.length + 1})</span>
+            <span>Danh Sách Tài Khoản Hệ Thống ({customUsers.length + 1})</span>
           </h4>
 
           <button
@@ -626,12 +632,12 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({ token, schoo
                 <td className="py-3 px-4 font-bold text-amber-950 flex items-center gap-2">
                   <Shield className="w-4 h-4 text-amber-600" />
                   <div>
-                    <span>{schoolInfo?.adminFullName || 'Nguyễn Phúc Nguyên'}</span>
-                    <span className="block text-[10px] text-amber-700 font-medium">ADMINISTRATOR (Tài khoản Quản trị)</span>
+                    <span>Administrator</span>
+                    <span className="block text-[10px] text-amber-700 font-medium">Tài khoản Quản trị mặc định</span>
                   </div>
                 </td>
                 <td className="py-3 px-4 font-bold text-blue-900">
-                  {schoolInfo?.adminPosition || 'Phó Bí thư Đoàn trường'}
+                  BCH Đoàn trường
                 </td>
                 <td className="py-3 px-4 font-mono font-bold text-amber-900">admin.c3nguyenquangdieu</td>
                 <td className="py-3 px-4">
@@ -661,13 +667,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({ token, schoo
               </tr>
 
               {/* Custom Users */}
-              {users
-                .filter(
-                  (u) =>
-                    u.username.toLowerCase() !== 'admin.c3nguyenquangdieu' &&
-                    u.id !== 'admin_system'
-                )
-                .map((u, idx) => {
+              {customUsers.map((u, idx) => {
                 const isUserAdmin = u.role === 'admin' || (u.permissions && u.permissions.includes('admin'));
                 return (
                   <tr key={u.id} className="hover:bg-slate-50 transition-colors">
@@ -756,7 +756,7 @@ export const AdminUserManager: React.FC<AdminUserManagerProps> = ({ token, schoo
                 );
               })}
 
-              {users.length === 0 && (
+              {customUsers.length === 0 && (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-slate-400 italic">
                     Chưa tạo thêm tài khoản phụ nào. Hãy sử dụng form ở trên để cấp tài khoản cho Giáo viên.

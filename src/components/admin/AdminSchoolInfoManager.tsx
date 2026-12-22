@@ -221,7 +221,7 @@ export const AdminSchoolInfoManager: React.FC<AdminSchoolInfoManagerProps> = ({
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center gap-1">
                   <ShieldCheck className="w-3.5 h-3.5 text-blue-600" />
-                  <span>2. Chức vụ tài khoản admin & Chức danh ký</span>
+                  <span>2. Chức danh người ký báo cáo</span>
                   <span className="text-red-500">*</span>
                 </label>
                 <input
@@ -238,7 +238,7 @@ export const AdminSchoolInfoManager: React.FC<AdminSchoolInfoManagerProps> = ({
                   }`}
                 />
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Hiển thị chức danh trên thanh đầu trang, thẻ tài khoản và góc ký duyệt.
+                  Hiển thị chức danh ở góc ký duyệt Báo cáo trực tuần và Thống kê thi đua.
                 </p>
               </div>
 
